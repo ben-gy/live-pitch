@@ -15,7 +15,7 @@ Fixtures drawer (F) lists all 380 games of the season.
 ## Capture
 
 While the server runs it saves every Premier League match to `data/matches/`
-(gzipped JSON, about 60 KB each):
+(gzipped JSON, about 50 KB each, so roughly 20 MB for a season):
 
 - live games are snapshotted every minute and saved in full at full time;
 - on start-up and every hour it backfills any finished game it doesn't have;
