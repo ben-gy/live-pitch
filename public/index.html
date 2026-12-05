@@ -4,103 +4,111 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Live Pitch</title>
-<style>
-  :root {
-    --bg: #0e1411; --panel: #161e1a; --line: #25302a; --text: #e8efe9; --muted: #8fa197;
-    --accent: #5fd38d; --home: #1d4fd8; --away: #d11317;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
-    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif; }
-  .app { display: grid; grid-template-columns: 1fr 340px; grid-template-rows: auto 1fr auto; height: 100vh; }
-  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 18px; padding: 10px 18px;
-    border-bottom: 1px solid var(--line); background: var(--panel); }
-  .score { display: flex; align-items: center; gap: 12px; font-weight: 650; font-size: 20px; }
-  .score .team { display: flex; align-items: center; gap: 8px; }
-  .score .kit { width: 14px; height: 14px; border-radius: 3px; border: 1px solid #fff4; }
-  .score .num { font-variant-numeric: tabular-nums; font-size: 24px; min-width: 64px; text-align: center;
-    background: #0008; border-radius: 6px; padding: 2px 10px; }
-  .clock { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent); font-size: 18px; min-width: 70px; }
-  .lag { color: var(--muted); font-size: 13px; }
-  .lag b { color: var(--text); font-weight: 600; }
-  .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #e5484d; margin-right: 6px;
-    animation: pulse 1.4s infinite; vertical-align: 1px; }
-  .replay .live-dot { background: var(--muted); animation: none; }
-  @keyframes pulse { 50% { opacity: .35; } }
-  header select { margin-left: auto; background: #0e1411; color: var(--text); border: 1px solid var(--line);
-    border-radius: 6px; padding: 5px 8px; font: inherit; max-width: 280px; }
-  .stage { position: relative; min-height: 0; padding: 14px; }
-  canvas { width: 100%; height: 100%; display: block; }
-  .banner { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%) scale(.9); opacity: 0;
-    background: #000c; border: 2px solid var(--accent); color: #fff; padding: 14px 30px; border-radius: 10px;
-    font-size: 30px; font-weight: 800; letter-spacing: .04em; transition: opacity .25s, transform .25s; pointer-events: none; text-align: center; }
-  .banner small { display: block; font-size: 15px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
-  .banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-  .caption { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); background: #000b;
-    padding: 6px 14px; border-radius: 6px; font-size: 14px; white-space: nowrap; transition: opacity .3s; }
-  aside { grid-row: 2 / 4; grid-column: 2; border-left: 1px solid var(--line); background: var(--panel);
-    display: flex; flex-direction: column; min-height: 0; }
-  aside h3 { margin: 0; padding: 12px 16px 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
-  .stats { padding: 0 16px 10px; display: grid; gap: 6px; }
-  .stat { display: grid; grid-template-columns: 34px 1fr 34px; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; font-size: 13px; }
-  .stat .lbl { text-align: center; color: var(--muted); font-size: 12px; }
-  .stat .bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; display: flex; overflow: hidden; background: #333; }
-  .stat .r { text-align: right; }
-  .feed { overflow-y: auto; padding: 0 8px 12px; flex: 1; }
-  .ev { display: grid; grid-template-columns: 44px 1fr; gap: 6px; padding: 6px 8px; border-radius: 6px; font-size: 13px; }
-  .ev .m { color: var(--muted); font-variant-numeric: tabular-nums; }
-  .ev.goal { background: #5fd38d22; }
-  .ev.card { background: #f5c54222; }
-  .ev.new { animation: flash 1.5s; }
-  @keyframes flash { from { background: #ffffff22; } }
-  footer { grid-column: 1; display: flex; align-items: center; gap: 10px; padding: 10px 18px; border-top: 1px solid var(--line); background: var(--panel); }
-  footer button { background: #0e1411; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; }
-  footer button:hover { border-color: var(--muted); }
-  footer button.on { border-color: var(--accent); color: var(--accent); }
-  footer input[type=range] { flex: 1; accent-color: var(--accent); }
-  .note { color: var(--muted); font-size: 12px; padding: 8px 16px 12px; border-top: 1px solid var(--line); }
-  .err { color: #ff8a8a; }
-  @media (max-width: 900px) {
-    .app { grid-template-columns: 1fr; grid-template-rows: auto minmax(260px, 55vh) auto auto; height: auto; }
-    aside { grid-row: auto; grid-column: 1; max-height: 50vh; }
-    header { flex-wrap: wrap; }
-  }
-</style>
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
 <div class="app" id="app">
-  <header>
-    <div class="score">
-      <span class="team"><span class="kit" id="homeKit"></span><span id="homeName">Home</span></span>
-      <span class="num" id="scoreNum">0 – 0</span>
-      <span class="team"><span id="awayName">Away</span><span class="kit" id="awayKit"></span></span>
+  <header class="topbar">
+    <button class="iconbtn" id="btnFixtures" title="Fixtures (F)">☰ <span>Fixtures</span></button>
+    <div class="scorebug" id="scorebug">
+      <span class="sb-team home"><span class="sb-kit" id="homeKit"></span><span id="homeName">Home</span></span>
+      <span class="sb-score" id="scoreNum">0 – 0</span>
+      <span class="sb-team away"><span id="awayName">Away</span><span class="sb-kit" id="awayKit"></span></span>
+      <span class="sb-clock" id="clock">–</span>
     </div>
-    <span class="clock" id="clock">–</span>
-    <span class="lag" id="lag"><span class="live-dot"></span>Loading…</span>
-    <select id="matchSelect" title="Match"></select>
+    <div class="status" id="status"><span class="dot"></span>Loading…</div>
+    <div class="topright">
+      <button class="iconbtn" id="btnSound" title="Sound (S)">🔇</button>
+      <button class="iconbtn" id="btnSettings" title="Match view settings (O)">⚙ <span>Settings</span></button>
+    </div>
   </header>
-  <div class="stage" id="stage">
-    <canvas id="pitch"></canvas>
-    <div class="banner" id="banner"></div>
-    <div class="caption" id="caption" style="opacity:0"></div>
-  </div>
-  <aside>
-    <h3>Match stats (live)</h3>
-    <div class="stats" id="stats"></div>
-    <h3>Commentary</h3>
-    <div class="feed" id="feed"></div>
-    <div class="note">The ball and the player on it come from ESPN's Opta event feed (every pass, touch and tackle with pitch position). That feed runs about 2–3 minutes behind the real match. Off-ball players are simulated from each player's real average position and the ball's movement.</div>
-  </aside>
-  <footer>
+
+  <main class="main">
+    <section class="stage" id="stage">
+      <canvas id="pitch"></canvas>
+      <div class="dimmer" id="dimmer"><div class="dim-text" id="dimText"></div></div>
+      <div class="banner" id="banner"></div>
+      <div class="badge replay-badge" id="replayBadge">⟲ REPLAY</div>
+      <div class="badge var-badge" id="varBadge"></div>
+      <div class="subboard" id="subBoard"></div>
+      <div class="break" id="breakPanel"></div>
+      <div class="playercard" id="playerCard"></div>
+      <div class="commbar" id="commBar"><span class="cb-min" id="cbMin"></span><span class="cb-text" id="cbText"></span></div>
+    </section>
+
+    <aside class="side">
+      <nav class="tabs" id="tabs">
+        <button data-tab="stats">Stats</button>
+        <button data-tab="ratings">Ratings</button>
+        <button data-tab="lineups">Teams</button>
+        <button data-tab="analysis">Analysis</button>
+        <button data-tab="feed">Commentary</button>
+        <button data-tab="scores">Scores</button>
+      </nav>
+      <div class="panel" id="panel-stats"></div>
+      <div class="panel" id="panel-ratings"></div>
+      <div class="panel" id="panel-lineups"></div>
+      <div class="panel" id="panel-analysis">
+        <div class="an-controls">
+          <select id="anKind">
+            <option value="shots">Shots</option>
+            <option value="passes">Passes</option>
+            <option value="heat">Heat map</option>
+            <option value="avg">Average positions</option>
+            <option value="xgflow">xG flow</option>
+            <option value="zones">Action zones</option>
+          </select>
+          <select id="anTeam"></select>
+        </div>
+        <canvas id="anCanvas"></canvas>
+        <div class="an-legend" id="anLegend"></div>
+      </div>
+      <div class="panel" id="panel-feed"></div>
+      <div class="panel" id="panel-scores"></div>
+    </aside>
+  </main>
+
+  <section class="momentum">
+    <canvas id="momentum"></canvas>
+  </section>
+
+  <footer class="controls">
     <button id="btnStart" title="Back to kick-off">⏮</button>
-    <button id="btnBack" title="Back 30 seconds">−30s</button>
-    <button id="btnPlay" title="Play or pause">⏸</button>
-    <button id="btnFwd" title="Forward 30 seconds">+30s</button>
-    <button id="btnSpeed" title="Playback speed">1×</button>
-    <input type="range" id="scrub" min="0" max="1000" value="1000">
-    <button id="btnLive" class="on" title="Follow the live feed">Live</button>
+    <button id="btnBack" title="Back 30 seconds (←)">−30s</button>
+    <button id="btnPlay" title="Pause / play (space)">⏸</button>
+    <button id="btnFwd" title="Forward 30 seconds (→)">+30s</button>
+    <button id="btnReplay" title="Instant replay of the last 12 seconds (R)">⟲ Replay</button>
+    <button id="btnNext" title="Skip to the next highlight (N)">⏭ Next highlight</button>
+    <button id="btnResult" title="Skip to the result (E)">Result</button>
+    <label class="speed" title="Match speed (replays and finished matches)">Speed
+      <input type="range" id="speed" min="0" max="6" step="1" value="2"><span id="speedVal">1×</span>
+    </label>
+    <label class="hl">Highlights
+      <select id="hlMode">
+        <option value="full">Full match</option>
+        <option value="comprehensive">Comprehensive</option>
+        <option value="extended">Extended</option>
+        <option value="key">Key</option>
+        <option value="commentary">Commentary only</option>
+      </select>
+    </label>
+    <div class="timeline">
+      <div class="markers" id="markers"></div>
+      <input type="range" id="scrub" min="0" max="1000" value="1000">
+    </div>
+    <button id="btnLive" class="live" title="Follow the live match (L)">● Live</button>
   </footer>
+
+  <div class="drawer right" id="settingsDrawer">
+    <div class="drawer-head"><h2>Match view settings</h2><button class="iconbtn" data-close>✕</button></div>
+    <div class="drawer-body" id="settingsBody"></div>
+  </div>
+  <div class="drawer left" id="fixturesDrawer">
+    <div class="drawer-head"><h2>Premier League 2026–27</h2><button class="iconbtn" data-close>✕</button></div>
+    <div class="capture" id="captureInfo"></div>
+    <div class="drawer-body" id="fixturesBody"></div>
+  </div>
 </div>
-<script src="app.js"></script>
+<script type="module" src="js/main.js"></script>
 </body>
 </html>
