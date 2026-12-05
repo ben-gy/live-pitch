@@ -13,7 +13,7 @@ node server.mjs          # http://127.0.0.1:4610, serves docs/ and keeps the arc
 node scripts/backfill.mjs   # one-off: save every finished game not yet archived
 ```
 
-`/?event=<espn event id>` opens a specific game. With no id it opens the live
+`/?event=<espn event id>` opens a specific game. The Fixtures drawer filters by any number of teams and by date (presets or a range on the calendar); the filter is remembered and can be saved as named chips. With no id it opens the live
 Chelsea game, then any live game, then the most recent finished one. The
 Fixtures drawer (F) lists all 380 games of the season.
 
@@ -60,7 +60,7 @@ full at full time, and backfills missing finished games every hour.
 | Match stats, events tile, ratings, live scores, live table | Stats (with events list), Ratings, Teams, Scores (with live table) |
 | Half-time and full-time reports | Card with result, scorers, key stats, top-rated players, other scores |
 | VAR captions, sub board, offside flag, injuries | All shown from the feed |
-| Crowd and whistle sound | Synthesised crowd that lifts as play nears goal, goal roar and applause, "ooh" for near misses, applause for saves, whistles (S) |
+| Crowd and whistle sound | Real stadium recordings (CC0, `docs/audio/CREDITS.md`): crowd that lifts and opens up as play nears goal, a swell when an attack reaches the box, goal roars, near-miss reactions, applause, the referee's whistle (S). A synthesised crowd is the fallback |
 | Past-match no-spoiler results | Settings > Hide results |
 
 Tactics, shouts, team talks and the dugout's advice have no equivalent: you

@@ -11,13 +11,20 @@ let master, bedGain, bedTone, brightGain, noise, claps;
 let samples = {};          // name -> [AudioBuffer]
 let sampleBed = null;      // { gain, filter } once the recorded bed is playing
 
-// Recorded layers. Each name can have variants; one is picked at random.
+// Recorded layers (CC0, see docs/audio/CREDITS.md). Each name can have
+// variants; one is picked at random. Both beds play together as the crowd.
+const range = (base, n) => Array.from({ length: n }, (_, i) => `audio/${base}-${i + 1}.m4a`);
 export const SAMPLES = {
-  bed: [],
-  roar: [],
-  ooh: [],
-  applause: [],
+  bed: range('bed', 2),
+  roar: range('goal', 2),
+  ooh: range('ooh', 5),
+  swell: range('swell', 4),
+  applause: range('applause', 1),
+  whistle: ['audio/whistle.m4a'],
 };
+let lastSwell = 0;
+let prevDanger = 0;
+let surgeUntil = 0;
 let enabled = false;
 let volume = 0.7;
 let nextWobble = 0;
@@ -137,13 +144,15 @@ function ensure() {
 
 // Matches every recording to the same loudness so they mix predictably.
 function normalise(buf, targetRms = 0.12) {
-  let sum = 0, n = 0;
+  let sum = 0, n = 0, peak = 0;
   for (let ch = 0; ch < buf.numberOfChannels; ch++) {
     const d = buf.getChannelData(ch);
     for (let i = 0; i < d.length; i += 4) { sum += d[i] * d[i]; n++; }
+    for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a; }
   }
   const rms = Math.sqrt(sum / Math.max(1, n)) || 1;
-  const k = Math.min(8, targetRms / rms);
+  // Match loudness, but never push a peak past full scale.
+  const k = Math.min(8, targetRms / rms, 0.95 / (peak || 1));
   for (let ch = 0; ch < buf.numberOfChannels; ch++) {
     const d = buf.getChannelData(ch);
     for (let i = 0; i < d.length; i++) d[i] *= k;
@@ -185,21 +194,19 @@ async function loadSamples() {
 }
 
 function startSampleBed() {
-  // Two copies of the bed, offset and slightly detuned, so the loop never sounds repeated.
+  // The two recorded beds loop together. Their lengths differ (72 s and 55 s),
+  // so the combination takes about an hour to repeat.
   const gain = ac.createGain();
   gain.gain.value = 0;
   const filter = filter2(ac, 'lowpass', 2200, 0.5);
   gain.connect(master);
   filter.connect(gain);
-  samples.bed.forEach((buf, i) => {
-    for (const [offset, rate] of [[0, 1], [buf.duration * 0.47, 0.985]]) {
-      const src = ac.createBufferSource();
-      src.buffer = buf;
-      src.loop = true;
-      src.playbackRate.value = rate * (1 + (i * 0.01));
-      src.connect(filter);
-      src.start(0, offset % buf.duration);
-    }
+  samples.bed.forEach((buf) => {
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.connect(filter);
+    src.start(0, Math.random() * buf.duration);
   });
   sampleBed = { gain, filter };
   // The synthesised bed steps aside.
@@ -248,8 +255,15 @@ export function crowd(danger, playing) {
   const t = ac.currentTime;
   if (sampleBed) {
     // Muffled and lower in midfield; louder and brighter as play nears goal.
-    sampleBed.gain.gain.setTargetAtTime(playing ? 0.55 + danger * 0.6 : 0.3, t, playing ? 0.8 : 0.5);
-    sampleBed.filter.frequency.setTargetAtTime(1600 + danger * 7000, t, 0.7);
+    // After a goal the whole crowd stays up for a while, whatever the ball is doing.
+    const level = t < surgeUntil ? 1.05 : playing ? 0.6 + danger * 0.55 : 0.3;
+    sampleBed.gain.gain.setTargetAtTime(level, t, t < surgeUntil ? 0.3 : playing ? 0.8 : 0.5);
+    sampleBed.filter.frequency.setTargetAtTime(1800 + danger * 7000, t, 0.7);
+    // The crowd rises when an attack reaches the box (not too often).
+    if (playing && danger > 0.75 && prevDanger <= 0.75 && t - lastSwell > 25) {
+      if (playSample('swell', 0.75)) lastSwell = t;
+    }
+    prevDanger = danger;
     return;
   }
   const target = playing ? 0.1 + danger * 0.18 : 0.05;
@@ -284,7 +298,8 @@ function burst({ freq, q = 0.8, peak, attack, hold, release, to, type = 'bandpas
 export function roar() {
   if (!enabled || !ac) return;
   if (playSample('roar', 1.2)) {
-    if (sampleBed) sampleBed.gain.gain.setTargetAtTime(1.1, ac.currentTime, 0.2);
+    surgeUntil = ac.currentTime + 9;
+    setTimeout(() => applause(0.6, 4), 7000);
     return;
   }
   burst({ freq: 750, q: 0.7, peak: 0.85, attack: 0.25, hold: 2.8, release: 5 });
@@ -328,6 +343,14 @@ function blast(at, length, level = 0.22) {
 // kind: 'short' (foul, offside), 'start', 'half' (two), 'full' (three)
 export function whistle(kind = 'short') {
   if (!enabled || !ac) return;
+  if (samples.whistle?.length) {
+    const blow = (delay, g) => setTimeout(() => playSample('whistle', g), delay);
+    if (kind === 'short') blow(0, 0.55);
+    else if (kind === 'start') blow(0, 0.75);
+    else if (kind === 'half') { blow(0, 0.7); blow(700, 0.8); setTimeout(() => applause(0.6, 3), 1700); }
+    else { blow(0, 0.7); blow(550, 0.7); blow(1100, 0.85); setTimeout(() => applause(0.85, 5), 2300); }
+    return;
+  }
   const t = ac.currentTime + 0.02;
   if (kind === 'short') blast(t, 0.2);
   else if (kind === 'start') blast(t, 0.55);
@@ -337,7 +360,8 @@ export function whistle(kind = 'short') {
 
 // For offline level checks in devtools (docs/dev).
 export const __test = {
-  use(c) { ac = c; enabled = true; build(c); return { bedGain, brightGain, master, babbleGain, talk }; },
+  use(c) { ac = c; enabled = true; samples = {}; sampleBed = null; surgeUntil = 0; build(c); return { bedGain, brightGain, master, babbleGain, talk }; },
+  async load() { await loadSamples(); return Object.fromEntries(Object.entries(samples).map(([k, v]) => [k, v.map((b) => +b.duration.toFixed(1))])); },
 };
 
 // Played when sound is switched on, so it's obvious it works.
