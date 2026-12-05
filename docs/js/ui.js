@@ -196,6 +196,26 @@ export function setReplayBadge(text) {
 }
 
 // The skip pill on the pitch: shown during replays and dead time.
+// Keep the commentary bar (and the banner, Skip button and Paused badge) in the
+// half of the screen away from the ball, so it never covers the goal in play.
+// rel is the ball's height on screen, 0 (top) to 1 (bottom). The bar only
+// switches once the ball is clearly in the other half, so it doesn't flicker.
+let barAtTop = false;
+let moveTimer = null;
+export function placeOverlays(rel) {
+  if (!Number.isFinite(rel)) return;
+  const want = barAtTop ? rel > 0.4 : rel > 0.6;
+  if (want === barAtTop) return;
+  barAtTop = want;
+  const bar = $('commBar');
+  bar.classList.add('moving');
+  clearTimeout(moveTimer);
+  moveTimer = setTimeout(() => {
+    $('stage').classList.toggle('cb-top', barAtTop);
+    requestAnimationFrame(() => bar.classList.remove('moving'));
+  }, 160);
+}
+
 export function setSkipPill(label) {
   const pill = $('skipPill');
   pill.classList.toggle('show', !!label);

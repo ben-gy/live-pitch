@@ -301,3 +301,23 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; bord
   .topbar { gap: 6px; row-gap: 2px; }
   .status { font-size: 11px; }
 }
+
+/* ---------------------------------------------------------- overlays keep away from the ball */
+.commbar.moving { opacity: 0 !important; transition: opacity .15s; }
+.stage.cb-top .commbar { top: 12px; bottom: auto; }
+.stage:not(.cb-top) .banner { top: 60%; }
+.stage.cb-top .banner { top: 32%; }
+.stage.cb-top .paused-badge { top: auto; bottom: 12px; }
+.stage.cb-top .skip-pill { top: auto; bottom: 14px; }
+@media (max-width: 900px) {
+  .stage.cb-top .skip-pill { top: auto; bottom: 10px; }
+  .stage:not(.cb-top) .skip-pill { top: 10px; bottom: auto; }
+}
+.stage.cb-top .badge { top: auto; bottom: 12px; }
+.paused-badge { left: 12px; transform: none; }
+.stage.cb-top .paused-badge { top: auto; bottom: 12px; left: 12px; }
+.replay-badge.show ~ .paused-badge { top: 46px; }
+.stage.cb-top .replay-badge.show ~ .paused-badge { top: auto; bottom: 46px; }
+@media (max-width: 900px) {
+  .cb-text { padding: 0; margin: 7px 12px; }
+}

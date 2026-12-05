@@ -300,6 +300,8 @@ export function render({ T, ball, carrier, dt, snap }) {
   screen();
   drawPlayers(T, carrier, ball);
   drawBall(ball);
+  // Where the ball is on screen, so overlays can keep out of its way.
+  [view.ballSX, view.ballSY] = sp(ball.x, ball.y);
 }
 
 // Small static pitch for the analysis panel (always landscape).

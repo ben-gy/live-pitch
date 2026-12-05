@@ -3,7 +3,7 @@
 import { S, settings, setSetting, onSettings, $, clamp, lerp, lastAt, dist, esc } from './state.js';
 import { processRecord, stateAt, ballAt, absToTeam, teamOf } from './data.js';
 import { targetsAt, stepPlayers } from './engine.js';
-import { render, resize, toPitch } from './render.js';
+import { render, resize, toPitch, view } from './render.js';
 import { createSelect } from './select.js';
 import * as audio from './audio.js';
 import * as ui from './ui.js';
@@ -344,6 +344,7 @@ function frame(now) {
     }
   }
   render({ T: viewT, ball, st, carrier, dt, snap });
+  ui.placeOverlays(view.ballSY / view.H);
 
   const mainSt = S.replay ? stateAt(S.T) : st;
   ui.renderTop(mainSt, S.T, viewT);
