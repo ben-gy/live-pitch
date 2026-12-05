@@ -605,13 +605,13 @@ function fixtureRow(f, cls) {
   const hidden = settings.hideScores && f.state === 'post';
   const score = f.state === 'pre' ? fmtTime(d) : hidden ? 'v' : `${f.home?.score ?? 0}–${f.away?.score ?? 0}`;
   const st = live ? f.detail || 'LIVE' : f.state === 'post' ? 'FT' : '';
-  const cap = f.captured === 'full' ? ' <span class="cap" title="Saved on this computer">●</span>' : '';
+  const cap = f.captured === 'full' ? ' <span class="cap" title="In the saved archive">●</span>' : '';
   return `<div class="${cls} ${f.id === S.event ? 'cur' : ''}" data-event="${f.id}">
     <span class="h">${esc(f.home?.short || '')}</span><span class="s">${esc(score)}</span><span>${esc(f.away?.short || '')}</span>
     <span class="st ${live ? 'live' : ''}">${esc(st)}${cap}</span></div>`;
 }
 
-export function renderFixtures(list, capture) {
+export function renderFixtures(list) {
   let day = '';
   let html = '';
   for (const f of list) {
@@ -622,7 +622,7 @@ export function renderFixtures(list, capture) {
   $('fixturesBody').innerHTML = html;
   const done = list.filter((f) => f.state === 'post').length;
   const saved = list.filter((f) => f.captured === 'full').length;
-  $('captureInfo').innerHTML = `${list.length} fixtures · ${done} played · <span class="cap">●</span> ${saved} saved on this computer${capture?.backfilling ? ' · saving the rest now' : ''}`;
+  $('captureInfo').innerHTML = `${list.length} fixtures · ${done} played · every played game can be replayed · <span class="cap">●</span> ${saved} in the saved archive`;
 }
 
 export function scrollFixturesToToday() {

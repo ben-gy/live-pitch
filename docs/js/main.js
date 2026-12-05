@@ -6,17 +6,13 @@ import { targetsAt, stepPlayers } from './engine.js';
 import { render, resize, toPitch } from './render.js';
 import * as audio from './audio.js';
 import * as ui from './ui.js';
+import * as source from './source.js';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16];
 const HL_MODES = new Set(['comprehensive', 'extended', 'key']);
 const qs = new URLSearchParams(location.search);
 S.event = qs.get('event');
 
-async function api(path) {
-  const r = await fetch(path);
-  if (!r.ok) throw new Error(`${path}: ${r.status}`);
-  return r.json();
-}
 
 // ---------------------------------------------------------------- live timing
 // Live mode plays at real speed a fixed distance behind the wall clock, sized to
@@ -41,7 +37,7 @@ function liveRate() {
 let pollTimer = null;
 async function loadRecord() {
   try {
-    const rec = await api(`/api/record?event=${S.event}`);
+    const rec = await source.record(S.event);
     const sig = `${rec.plays.length}:${rec.plays[rec.plays.length - 1]?.id}:${rec.match.commentary.length}`;
     if (sig !== S.sig) {
       S.sig = sig;
@@ -67,11 +63,11 @@ async function loadRecord() {
 }
 
 async function pickDefaultEvent() {
-  const today = await api('/api/scoreboard').catch(() => []);
+  const today = await source.scoreboard().catch(() => []);
   const live = today.filter((f) => f.state === 'in');
   const pick = live.find((f) => /chelsea/i.test(f.name)) || live[0];
   if (pick) return pick.id;
-  const season = await api('/api/season').catch(() => []);
+  const season = await source.season().catch(() => []);
   const played = season.filter((f) => f.state === 'post');
   return played[played.length - 1]?.id || season.find((f) => f.state === 'pre')?.id || today[0]?.id || null;
 }
@@ -357,8 +353,7 @@ async function openFixtures() {
   const drawer = $('fixturesDrawer');
   drawer.classList.add('open');
   try {
-    const [list, capture] = await Promise.all([api('/api/season'), api('/api/capture').catch(() => null)]);
-    ui.renderFixtures(list, capture);
+    ui.renderFixtures(await source.season());
     ui.scrollFixturesToToday();
   } catch (e) {
     $('fixturesBody').textContent = 'Could not load fixtures.';
@@ -367,7 +362,7 @@ async function openFixtures() {
 
 async function loadScores() {
   try {
-    const [list, table] = await Promise.all([api('/api/scoreboard'), api('/api/table').catch(() => null)]);
+    const [list, table] = await Promise.all([source.scoreboard(), source.table().catch(() => null)]);
     ui.renderScores(list, table);
   } catch { /* keep the last scores */ }
 }

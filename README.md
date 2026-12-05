@@ -4,24 +4,29 @@ A Football Manager style 2D match screen for every Premier League game, live or
 finished, driven by the Opta-style event feed ESPN publishes for each match.
 Personal use only.
 
+The whole app is static files in `docs/`, which is what GitHub Pages serves.
+The browser reads ESPN's feeds directly (they allow cross-origin requests), so
+live games, the fixtures list and any past game work with no server.
+
 ```
-node server.mjs          # http://127.0.0.1:4610
+node server.mjs          # http://127.0.0.1:4610, serves docs/ and keeps the archive current
+node scripts/backfill.mjs   # one-off: save every finished game not yet archived
 ```
 
 `/?event=<espn event id>` opens a specific game. With no id it opens the live
 Chelsea game, then any live game, then the most recent finished one. The
 Fixtures drawer (F) lists all 380 games of the season.
 
-## Capture
+## Archive
 
-While the server runs it saves every Premier League match to `data/matches/`
-(gzipped JSON, about 50 KB each, so roughly 20 MB for a season):
+Finished games are saved to `docs/archive/<event id>.json.gz` (gzipped JSON,
+about 50 KB each, roughly 20 MB a season) with an `index.json`. The page loads
+a game from the archive when it's there and from ESPN otherwise, so the archive
+is a faster copy and a backup in case ESPN drops old games.
 
-- live games are snapshotted every minute and saved in full at full time;
-- on start-up and every hour it backfills any finished game it doesn't have;
-- saved games load from disk, so they keep working if ESPN drops them.
-
-Set `DATA_DIR` to keep the archive elsewhere, or `CAPTURE=0` to switch it off.
+While `server.mjs` runs it snapshots live games every minute, saves them in
+full at full time, and backfills missing finished games every hour.
+`ARCHIVE_DIR` moves the archive; `CAPTURE=0` switches capture off.
 
 ## What's real and what's simulated
 
