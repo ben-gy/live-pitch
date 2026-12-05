@@ -688,7 +688,7 @@ function fixtureRow(f, cls) {
     <span class="st ${live ? 'live' : ''}">${esc(st)}${cap}</span></div>`;
 }
 
-export function renderFixtures(list) {
+export function renderFixtures(list, total = list.length, label = '') {
   let day = '';
   let html = '';
   for (const f of list) {
@@ -696,16 +696,21 @@ export function renderFixtures(list) {
     if (d !== day) { html += `<div class="fx-day" data-day="${new Date(f.date).toDateString()}">${d}</div>`; day = d; }
     html += fixtureRow(f, 'fx-row');
   }
-  $('fixturesBody').innerHTML = html;
+  $('fixturesBody').innerHTML = html || `<div class="fx-empty">No fixtures match ${esc(label.toLowerCase())}.</div>`;
   const done = list.filter((f) => f.state === 'post').length;
   const saved = list.filter((f) => f.captured === 'full').length;
-  $('captureInfo').innerHTML = `${list.length} fixtures · ${done} played · every played game can be replayed · <span class="cap">${icons.dot}</span> ${saved} in the saved archive`;
+  const head = list.length === total ? `All ${total} fixtures` : `${list.length} of ${total} fixtures`;
+  $('captureInfo').innerHTML = `${head} · ${done} played, all replayable · <span class="cap">${icons.dot}</span> ${saved} in the saved archive`;
 }
 
+// Scroll to the match on screen, else today, else the next day with games.
 export function scrollFixturesToToday() {
-  const rows = [...$('fixturesBody').querySelectorAll('.fx-row')];
-  const target = rows.find((r) => r.classList.contains('cur')) || $('fixturesBody').querySelector(`[data-day="${new Date().toDateString()}"]`);
-  target?.scrollIntoView({ block: 'center' });
+  const body = $('fixturesBody');
+  const cur = body.querySelector('.fx-row.cur');
+  if (cur) return cur.scrollIntoView({ block: 'center' });
+  const today = new Date(new Date().toDateString());
+  const day = [...body.querySelectorAll('.fx-day')].find((d) => new Date(d.dataset.day) >= today);
+  if (day) day.scrollIntoView({ block: 'start' });
 }
 
 let lastScores = [];

@@ -8,6 +8,7 @@ import { createSelect } from './select.js';
 import * as audio from './audio.js';
 import * as ui from './ui.js';
 import * as source from './source.js';
+import * as fixtures from './fixtures.js';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16];
 const HL_MODES = new Set(['comprehensive', 'extended', 'key']);
@@ -489,12 +490,18 @@ function wireControls() {
   });
   window.addEventListener('resize', () => { resize(); S.snap = true; });
   new ResizeObserver(() => resize()).observe($('stage'));
+  // Sticky headers below the top bar sit exactly under it, whatever its height.
+  const topbar = document.querySelector('.topbar');
+  new ResizeObserver(() => document.documentElement.style.setProperty('--topbar-h', `${topbar.offsetHeight}px`)).observe(topbar);
 }
 
+let fixturesOpened = false;
 async function openFixtures() {
+  fixtures.mount($('fxFilters'), (shown, total, label) => { ui.renderFixtures(shown, total, label); ui.scrollFixturesToToday(); });
   try {
-    ui.renderFixtures(await source.season());
-    ui.scrollFixturesToToday();
+    fixtures.setFixtures(await source.season());
+    if (!fixturesOpened) ui.scrollFixturesToToday();
+    fixturesOpened = true;
   } catch (e) {
     $('fixturesBody').textContent = 'Could not load fixtures.';
   }
