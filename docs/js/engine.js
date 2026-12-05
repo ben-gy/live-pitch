@@ -34,6 +34,8 @@ export function basePositions(T) {
   return map;
 }
 
+const LOOKAHEAD = 7000;
+
 function nearestEvents(evs, T) {
   const i = lastAt(evs, T);
   return { prev: i >= 0 ? evs[i] : null, next: evs[i + 1] || null };
@@ -184,8 +186,14 @@ export function targetsAt(T, ball, st) {
       if (evs) {
         const { prev, next } = nearestEvents(evs, T);
         if (prev && prev.period === st.period && T - prev.t < 3500) tg = lerpP(tg, prev.abs, (1 - (T - prev.t) / 3500) ** 2);
-        if (next && next.period === st.period && next.t - T < 5000) tg = lerpP(tg, next.abs, ease(1 - (next.t - T) / 5000));
-        if (next && next.t - T < 1500) tg.speed = 13;
+        // Start drifting toward the next touch early so the run is smooth, and
+        // get there for the moment it happens.
+        if (next && next.period === st.period && next.t - T < LOOKAHEAD) {
+          const u = 1 - (next.t - T) / LOOKAHEAD;
+          tg = lerpP(tg, next.abs, u < 0.6 ? ease(u / 0.6) * 0.85 : 0.85 + 0.15 * ((u - 0.6) / 0.4));
+          const need = dist(S.disp.get(id) || tg, next.abs) / Math.max(0.3, (next.t - T) / 1000);
+          if (need > 6) tg.speed = clamp(need * 1.1, 8, 10.5);
+        }
       }
       targets.set(id, tg);
     }
@@ -216,16 +224,30 @@ export function stepPlayers(targets, dtSim, snap, T) {
       S.disp.set(id, d);
       if (snap || !sub) continue;
     }
-    if (snap) { d.x = tg.x; d.y = tg.y; continue; }
+    if (snap) { d.x = tg.x; d.y = tg.y; d.vx = 0; d.vy = 0; continue; }
+    if (dtSim <= 0) continue;
+    // Steer toward the target: the wanted velocity grows with distance, capped at
+    // running speed, and real acceleration limits how fast it can change.
     const dx = tg.x - d.x, dy = tg.y - d.y;
     const gap = Math.hypot(dx, dy);
-    if (gap < 1e-3 || dtSim <= 0) continue;
-    const maxStep = (tg.speed || 8.5) * dtSim;
-    const step = Math.min(gap, gap * Math.min(1, dtSim * 2.2), maxStep);
-    d.x += (dx / gap) * step;
-    d.y += (dy / gap) * step;
-    d.speed = lerp(d.speed || 0, step / dtSim, 0.2);
-    if (step / dtSim > 0.6) d.dir = Math.atan2(dy, dx);
+    const vmax = tg.speed || 8;
+    let wx = dx * 1.9, wy = dy * 1.9;
+    const w = Math.hypot(wx, wy);
+    if (w > vmax) { wx *= vmax / w; wy *= vmax / w; }
+    const accel = (vmax >= 9 ? 11 : 7) * dtSim;
+    let ax = wx - (d.vx || 0), ay = wy - (d.vy || 0);
+    const a = Math.hypot(ax, ay);
+    if (a > accel) { ax *= accel / a; ay *= accel / a; }
+    d.vx = (d.vx || 0) + ax;
+    d.vy = (d.vy || 0) + ay;
+    // Don't overshoot a target that's nearly reached.
+    let sx = d.vx * dtSim, sy = d.vy * dtSim;
+    const s = Math.hypot(sx, sy);
+    if (s > gap) { sx *= gap / s; sy *= gap / s; d.vx *= 0.5; d.vy *= 0.5; }
+    d.x += sx;
+    d.y += sy;
+    d.speed = Math.hypot(d.vx, d.vy);
+    if (d.speed > 0.6) d.dir = Math.atan2(d.vy, d.vx);
   }
   for (const id of [...S.disp.keys()]) if (!targets.has(id)) S.disp.delete(id);
 }

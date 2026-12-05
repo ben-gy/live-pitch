@@ -5,7 +5,7 @@
 // to its left). We convert to an absolute frame in metres (105 x 68) where the home
 // side attacks left-to-right in the first half.
 
-import { S, PW, PH, clamp, lerp, lerpP, dist, lastAt } from './state.js';
+import { S, PW, PH, clamp, lerp, lerpP, dist, ease, lastAt } from './state.js';
 
 export const PASSLIKE = new Set(['pass', 'cross', 'free-kick', 'throw-in', 'goal-kick', 'corner-kick', 'kickoff']);
 export const SHOT = /^(shot|goal(?!-kick)|penalty|own-goal)/;
@@ -14,6 +14,11 @@ const NO_POSS = new Set(['yellow-card', 'red-card', 'second-yellow-card', 'start
   'assist', 'substitution', 'halftime', 'end-regular-time', 'drop-of-ball', 'corner-awarded', 'blocked-pass', 'kickoff']);
 const NO_ACTOR = new Set(['corner-awarded', 'offside', 'assists-shot', 'assist']);
 const THREAT_TYPES = /^(pass|cross|take-on|ball-touch|shot|goal(?!-kick)|free-kick|corner-kick|penalty)/;
+
+// Restarts after the ball has gone dead: the ball is placed, not dribbled there.
+export const isRestart = (p) => p.ty === 'throw-in' || p.ty === 'goal-kick' || p.ty === 'free-kick' || p.ty === 'corner-kick'
+  || p.ty === 'kickoff' || (PASSLIKE.has(p.ty) && p.x !== null && ((p.x >= 98.5 && (p.y <= 2 || p.y >= 98)) || (Math.abs(p.x - 50) < 1.5 && Math.abs(p.y - 50) < 1.5)))
+  || (SHOT.test(p.ty) && (p.pen || /free kick/i.test(p.txt || '')));
 
 export const isGoal = (p) => (/^goal(?!-kick)/.test(p.ty) || p.ty === 'own-goal' || p.ty === 'penalty---scored') && p.ty !== 'goal-kick';
 export const isCardType = (ty) => ty === 'yellow-card' || ty === 'red-card' || ty === 'second-yellow-card';
@@ -122,10 +127,14 @@ export function processRecord(rec) {
   S.rec = rec;
   S.match = rec.match;
   setupTeams();
-  const plays = rec.plays.filter((p) => p.t).sort((a, b) => a.t - b.t || a.i - b.i);
+  // ESPN stamps events to the whole second. Keep the original as `wall`, and
+  // re-time everything onto a display clock (`t`) where the ball never has to
+  // travel faster than a real ball could between two events.
+  const plays = rec.plays.filter((p) => p.t || p.wall).map((p) => {
+    if (p.wall === undefined) p.wall = p.t;
+    return p;
+  }).sort((a, b) => a.wall - b.wall || a.i - b.i);
   S.plays = plays;
-  S.firstT = plays[0]?.t || 0;
-  S.latestT = plays.length ? plays[plays.length - 1].t : 0;
 
   // Score progression, so we know who scored each goal (own goals included).
   let hs = 0, as = 0;
@@ -135,37 +144,61 @@ export function processRecord(rec) {
     p._score = [hs, as];
   }
 
-  // Ball keyframes.
-  const pos = plays.filter((p) => p.x !== null && p.y !== null && p.tm && p.p);
+  // Ball keyframes on the display clock.
   const kf = [];
-  let lastT = -Infinity;
-  for (let k = 0; k < pos.length; k++) {
-    const p = pos[k];
+  let prevEnd = null;   // where and when the ball last came to rest or arrived
+  let clock = -Infinity; // display time of the latest play of any kind
+  for (const p of plays) {
+    const positioned = p.x !== null && p.y !== null && p.tm && p.p;
+    // Events happen somewhere inside their stamped second; the middle is the best guess.
+    const wall = p.wall + 500;
+    if (!positioned) {
+      p.t = Math.max(wall, clock);
+      clock = p.t;
+      continue;
+    }
     const a = teamToAbs(p.tm, p.p, p.x, p.y);
-    const t = Math.max(p.t, lastT + 150);
-    p._t = t;
+    let t = Math.max(wall, clock);
+    if (prevEnd && prevEnd.p === p.p) {
+      const d = dist(prevEnd, a);
+      const v = d > 8 ? 24 : 7; // kicked vs dribbled
+      t = Math.max(t, prevEnd.t + Math.max(120, (d / v) * 1000));
+    }
+    p.t = p._t = t;
     p._abs = a;
-    const node = { t, x: a.x, y: a.y, play: p, kind: 'touch', h: 0 };
+    const node = { t, x: a.x, y: a.y, play: p, kind: 'touch', h: 0, restart: isRestart(p) };
     kf.push(node);
-    lastT = t;
+    prevEnd = { t, x: a.x, y: a.y, p: p.p };
+    clock = t;
     if (p.x2 !== null && p.y2 !== null && (PASSLIKE.has(p.ty) || SHOT.test(p.ty))) {
       const goal = isGoal(p);
       const b = goal ? teamToAbs(p.tm, p.p, 101.7, clamp(p.y2, 45.5, 54.5)) : teamToAbs(p.tm, p.p, p.x2, p.y2);
       const d = dist(a, b);
       const shot = SHOT.test(p.ty);
-      const v = shot ? 26 : d > 30 ? 20 : 14;
-      let te = t + Math.max(250, (d / v) * 1000);
-      const next = pos[k + 1];
-      if (next && !goal) te = Math.min(te, Math.max(next.t, t + 400) - 100);
-      if (te > t + 120) {
-        node.kind = shot ? 'shot' : 'pass';
-        node.h = !shot && (d > 28 || p.ty === 'cross') ? Math.min(9, d / 5) : 0;
-        kf.push({ t: te, x: b.x, y: b.y, play: p, kind: goal ? 'net' : 'end', h: 0 });
-        lastT = te;
-      }
+      const v = shot ? 27 : d > 30 ? 21 : d > 12 ? 16 : 12;
+      const te = t + Math.max(220, (d / v) * 1000);
+      node.kind = shot ? 'shot' : 'pass';
+      node.h = !shot && (d > 28 || p.ty === 'cross') ? Math.min(9, d / 5) : 0;
+      kf.push({ t: te, x: b.x, y: b.y, play: p, kind: goal ? 'net' : 'end', h: 0 });
+      prevEnd = { t: te, x: b.x, y: b.y, p: p.p };
+      clock = te;
     }
   }
   S.kf = kf;
+  const pos = plays.filter((p) => p.x !== null && p.y !== null && p.tm && p.p);
+  S.firstT = plays[0]?.t || 0;
+  S.latestT = plays.length ? plays[plays.length - 1].t : 0;
+
+  // Commentary follows the display clock too: a line appears when its play does
+  // (for shots and goals, when the ball arrives).
+  const shownAt = new Map();
+  for (const f of kf) shownAt.set(f.play.id, f.t);
+  const byId = new Map(plays.map((q) => [q.id, q]));
+  for (const c of S.match.commentary || []) {
+    if (c.wall === undefined) c.wall = c.t;
+    const p = c.playId && byId.get(c.playId);
+    c.t = c.playId && shownAt.has(c.playId) ? shownAt.get(c.playId) : p ? p.t : c.wall ? c.wall + 500 : null;
+  }
 
   // Pass completion: the next on-ball event belongs to the same side.
   for (let k = 0; k < pos.length; k++) {
@@ -434,11 +467,31 @@ export function ballAt(T) {
     return { ...lerpP(A, B, e), h: A.h ? 4 * A.h * u * (1 - u) : 0, A, B, flight: true };
   }
   if (gap > 25000) return T < A.t + 6000 ? { x: A.x, y: A.y, h: 0, A, B, dead: true } : { x: B.x, y: B.y, h: 0, A, B, dead: true };
-  const travel = Math.min(gap, (dist(A, B) / 6.5) * 1000);
-  const start = B.t - travel;
+  const d = dist(A, B);
+  if (d < 0.4) return { x: A.x, y: A.y, h: 0, A, B };
+  const secs = gap / 1000;
+  if (B.restart && gap > 2500) {
+    // Dead ball: it sits where play stopped, then is placed for the restart.
+    const move = Math.min(700, gap * 0.3);
+    const start = Math.max(A.t + Math.min(2500, gap * 0.4), B.t - move - 900);
+    if (T < start) return { x: A.x, y: A.y, h: 0, A, B, dead: true };
+    const u = clamp((T - start) / move, 0, 1);
+    return { ...lerpP(A, B, ease(u)), h: 0, A, B, dead: true };
+  }
+  if (d > 8 && d / secs > 6.5) {
+    // Kicked on (clearance, deflection, header): flies at ball speed, then waits.
+    const v = clamp((d / secs) * 1.3, 14, 28);
+    const dur = (d / v) * 1000;
+    const u = clamp((T - A.t) / dur, 0, 1);
+    const hMax = d > 22 ? Math.min(8, d / 5) : 0;
+    return { ...lerpP(A, B, 1 - (1 - u) ** 1.6), h: hMax * 4 * u * (1 - u), A, B, flight: u < 1 };
+  }
+  // Dribbled or rolled: moves continuously at a running pace.
+  const v = clamp(d / secs, 1.5, 7);
+  const dur = (d / v) * 1000;
+  const start = B.t - dur;
   if (T < start) return { x: A.x, y: A.y, h: 0, A, B };
-  const u = clamp((T - start) / Math.max(1, travel), 0, 1);
-  return { ...lerpP(A, B, u), h: 0, A, B };
+  return { ...lerpP(A, B, clamp((T - start) / dur, 0, 1)), h: 0, A, B };
 }
 
 export function activeIds(teamId, T) {
