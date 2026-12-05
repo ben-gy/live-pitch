@@ -1,11 +1,16 @@
 // Canvas drawing: pitch, players, ball, camera.
+//
+// Everything is laid out in a "logical" landscape space. On a portrait screen
+// that space is rotated a quarter turn so the pitch runs top to bottom; lines are
+// drawn under the rotation, while discs, names and numbers are projected so the
+// text stays upright.
 
 import { S, PW, PH, settings, clamp, lerp, dist } from './state.js';
 import { cardsAt, injuredAt, minutesPlayed, ratingsAt, ratingColour, teamOf } from './data.js';
 
 const canvas = document.getElementById('pitch');
 const ctx = canvas.getContext('2d');
-export const view = { s: 8, ox: 0, oy: 0, W: 0, H: 0, zoom: 1 };
+export const view = { s: 8, ox: 0, oy: 0, W: 0, H: 0, LW: 0, LH: 0, zoom: 1, rot: false, dpr: 1 };
 const cam = { x: PW / 2, y: PH / 2, zoom: 1 };
 const trail = [];
 
@@ -17,18 +22,21 @@ export function resize() {
   canvas.height = Math.round(H * dpr);
   canvas.style.width = W + 'px';
   canvas.style.height = H + 'px';
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   view.W = W;
   view.H = H;
+  view.dpr = dpr;
+  view.rot = H > W * 1.15;
+  view.LW = view.rot ? H : W;
+  view.LH = view.rot ? W : H;
 }
 
 function updateCamera(ball, dt, snap) {
   const m = 4;
-  const sFull = Math.min(view.W / (PW + 2 * m), view.H / (PH + 2 * m));
+  const sFull = Math.min(view.LW / (PW + 2 * m), view.LH / (PH + 2 * m));
   const wantZoom = settings.camera === 'follow' ? settings.zoom : 1;
   cam.zoom = snap ? wantZoom : lerp(cam.zoom, wantZoom, Math.min(1, dt * 4));
   const s = sFull * cam.zoom;
-  const hw = view.W / s / 2, hh = view.H / s / 2;
+  const hw = view.LW / s / 2, hh = view.LH / s / 2;
   const k = snap ? 1 : Math.min(1, dt * 2.5);
   cam.x = lerp(cam.x, ball.x, k);
   cam.y = lerp(cam.y, ball.y, k);
@@ -36,22 +44,36 @@ function updateCamera(ball, dt, snap) {
   const cy = hh * 2 >= PH + 2 * m ? PH / 2 : clamp(cam.y, hh - m, PH + m - hh);
   view.s = s;
   view.zoom = cam.zoom;
-  view.ox = view.W / 2 - cx * s;
-  view.oy = view.H / 2 - cy * s;
+  view.ox = view.LW / 2 - cx * s;
+  view.oy = view.LH / 2 - cy * s;
 }
 
+// Pitch metres -> logical pixels.
 export const px = (x) => view.ox + x * view.s;
 export const py = (y) => view.oy + y * view.s;
+// Pitch metres -> screen pixels.
+function sp(x, y) {
+  const lx = px(x), ly = py(y);
+  return view.rot ? [ly, view.H - lx] : [lx, ly];
+}
 export function toPitch(clientX, clientY) {
   const r = canvas.getBoundingClientRect();
-  return { x: (clientX - r.left - view.ox) / view.s, y: (clientY - r.top - view.oy) / view.s };
+  const sx = clientX - r.left, sy = clientY - r.top;
+  const lx = view.rot ? view.H - sy : sx, ly = view.rot ? sx : sy;
+  return { x: (lx - view.ox) / view.s, y: (ly - view.oy) / view.s };
 }
+
+function logical() {
+  ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+  if (view.rot) { ctx.translate(0, view.H); ctx.rotate(-Math.PI / 2); }
+}
+function screen() { ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0); }
 
 // ---------------------------------------------------------------- pitch
 function drawPitch(T) {
-  const { s, W, H } = view;
+  const { s, LW, LH } = view;
   ctx.fillStyle = '#1b5c34';
-  ctx.fillRect(0, 0, W, H);
+  ctx.fillRect(0, 0, LW, LH);
   const stripes = 14;
   for (let i = 0; i < stripes; i++) {
     ctx.fillStyle = settings.stripes && i % 2 ? '#24773f' : '#20693a';
@@ -88,13 +110,13 @@ function drawGoal(left, T) {
   const s = view.s;
   const depth = 2;
   const x0 = left ? -depth : PW, y0 = PH / 2 - 3.66;
-  // Net bulge for a goal just scored at this end.
+  // The net bulges when a goal goes in at this end.
   let bulge = 0;
   for (const g of S.goals) {
     const dt = T - g.t;
     if (dt < 0 || dt > 1400) continue;
-    const ball = S.kf.find((f) => f.t === g.t);
-    if (ball && (ball.x < PW / 2) === left) bulge = Math.sin((dt / 1400) * Math.PI) * 0.9 * (1 - dt / 1400 * 0.5);
+    const net = S.kf.find((f) => f.t === g.t);
+    if (net && (net.x < PW / 2) === left) bulge = Math.sin((dt / 1400) * Math.PI) * 0.9 * (1 - (dt / 1400) * 0.5);
   }
   ctx.save();
   ctx.fillStyle = 'rgba(255,255,255,.12)';
@@ -120,12 +142,52 @@ function drawGoal(left, T) {
   ctx.restore();
 }
 
+function drawOffsides(T) {
+  for (const o of S.offsides) {
+    if (T < o.t || T > o.t + 3500) continue;
+    const top = o.y < PH / 2;
+    const X = px(o.x), Y = py(top ? -1.2 : PH + 1.2);
+    const up = top ? -1 : 1;
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X, Y + up * 16); ctx.stroke();
+    const fy = top ? Y - 16 : Y + 8;
+    ctx.fillStyle = '#f5c542'; ctx.fillRect(X, fy, 11, 8);
+    ctx.fillStyle = '#e5383b'; ctx.fillRect(X, fy, 5.5, 4); ctx.fillRect(X + 5.5, fy + 4, 5.5, 4);
+  }
+}
+
+// Trail and pass line live in pitch space, so they're drawn under the rotation.
+function drawBallPaths(ball, snap) {
+  const s = view.s;
+  if (snap) trail.length = 0;
+  trail.push({ x: ball.x, y: ball.y });
+  if (trail.length > 28) trail.shift();
+  if (settings.trail && trail.length > 2) {
+    for (let i = 1; i < trail.length; i++) {
+      const a = trail[i - 1], b = trail[i];
+      if (dist(a, b) > 8) continue;
+      ctx.strokeStyle = `rgba(255,255,255,${(i / trail.length) * 0.45})`;
+      ctx.lineWidth = Math.max(1, 0.18 * s) * (i / trail.length);
+      ctx.beginPath(); ctx.moveTo(px(a.x), py(a.y)); ctx.lineTo(px(b.x), py(b.y)); ctx.stroke();
+    }
+  }
+  if (settings.passLines && ball.flight && ball.A && ball.B) {
+    ctx.save();
+    ctx.setLineDash([4, 5]);
+    ctx.strokeStyle = ball.A.kind === 'shot' ? 'rgba(255,170,60,.9)' : 'rgba(255,255,255,.4)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(px(ball.A.x), py(ball.A.y)); ctx.lineTo(px(ball.B.x), py(ball.B.y)); ctx.stroke();
+    ctx.restore();
+  }
+}
+
 // ---------------------------------------------------------------- players
-function drawPlayers(T, carrierId, st, ball) {
+const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+
+function drawPlayers(T, carrierId, ball) {
   const s = view.s;
   const r = clamp(0.95 * s * settings.markerSize, 6, 24);
   const ratings = settings.ratings ? ratingsAt(T) : null;
-  const font = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
   const order = [...S.disp.entries()].sort((a, b) => (a[0] === carrierId) - (b[0] === carrierId));
   for (const [id, d] of order) {
     const info = S.info.get(id);
@@ -133,7 +195,7 @@ function drawPlayers(T, carrierId, st, ball) {
     const team = teamOf(info.team);
     const kit = info.gk ? team.gkColor : team.kitColor;
     const txt = info.gk ? team.gkText : team.textColor;
-    const X = px(d.x), Y = py(d.y);
+    const [X, Y] = sp(d.x, d.y);
     const selected = S.selected === id;
     const carrier = id === carrierId;
     if (selected) {
@@ -142,7 +204,8 @@ function drawPlayers(T, carrierId, st, ball) {
     ctx.beginPath(); ctx.arc(X + 1.4, Y + 2, r, 0, Math.PI * 2); ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.fill();
     if (settings.directions) {
       // Facing arrow: the way they're running, or toward the ball when standing.
-      const ang = (d.speed || 0) > 0.8 && d.dir !== undefined ? d.dir : Math.atan2(ball.y - d.y, ball.x - d.x);
+      let ang = (d.speed || 0) > 0.8 && d.dir !== undefined ? d.dir : Math.atan2(ball.y - d.y, ball.x - d.x);
+      if (view.rot) ang -= Math.PI / 2;
       const tip = r + Math.max(4, r * 0.45);
       ctx.beginPath();
       ctx.moveTo(X + Math.cos(ang) * tip, Y + Math.sin(ang) * tip);
@@ -160,14 +223,14 @@ function drawPlayers(T, carrierId, st, ball) {
     ctx.textBaseline = 'middle';
     if (settings.numbers) {
       ctx.fillStyle = txt;
-      ctx.font = `700 ${Math.round(r * 1.0)}px ${font}`;
+      ctx.font = `700 ${Math.round(r * 1.0)}px ${FONT}`;
       ctx.fillText(info.jersey ?? '', X, Y + 0.5);
     }
     let below = Y + r + 2;
     const showName = settings.names === 'all' || S.pinned.has(id) || (settings.names === 'carrier' && (carrier || selected));
-    if (showName && s > 4) {
+    if (showName && s > 3.2) {
       const fs = Math.round(clamp(s * 1.25, 9, 15));
-      ctx.font = `${carrier || selected ? 700 : 500} ${fs}px ${font}`;
+      ctx.font = `${carrier || selected ? 700 : 500} ${fs}px ${FONT}`;
       ctx.fillStyle = carrier ? '#ffe066' : 'rgba(255,255,255,.9)';
       ctx.shadowColor = 'rgba(0,0,0,.85)';
       ctx.shadowBlur = 3;
@@ -189,7 +252,7 @@ function drawPlayers(T, carrierId, st, ball) {
       ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2);
       ctx.fillStyle = ratingColour(v); ctx.fill();
       ctx.fillStyle = '#111';
-      ctx.font = `700 ${Math.round(br * 1.05)}px ${font}`;
+      ctx.font = `700 ${Math.round(br * 1.05)}px ${FONT}`;
       ctx.fillText(v.toFixed(1), bx, by + 0.5);
     }
     if (settings.cards) {
@@ -212,62 +275,34 @@ function drawPlayers(T, carrierId, st, ball) {
   }
 }
 
-// ---------------------------------------------------------------- ball
-function drawBall(ball, snap) {
+function drawBall(ball) {
   const s = view.s;
-  if (snap) trail.length = 0;
-  trail.push({ x: ball.x, y: ball.y });
-  if (trail.length > 28) trail.shift();
-  if (settings.trail && trail.length > 2) {
-    for (let i = 1; i < trail.length; i++) {
-      const a = trail[i - 1], b = trail[i];
-      if (dist(a, b) > 8) continue;
-      ctx.strokeStyle = `rgba(255,255,255,${(i / trail.length) * 0.45})`;
-      ctx.lineWidth = Math.max(1, 0.18 * s) * (i / trail.length);
-      ctx.beginPath(); ctx.moveTo(px(a.x), py(a.y)); ctx.lineTo(px(b.x), py(b.y)); ctx.stroke();
-    }
-  }
-  if (settings.passLines && ball.flight && ball.A && ball.B) {
-    ctx.save();
-    ctx.setLineDash([4, 5]);
-    ctx.strokeStyle = ball.A.kind === 'shot' ? 'rgba(255,170,60,.9)' : 'rgba(255,255,255,.4)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(px(ball.A.x), py(ball.A.y)); ctx.lineTo(px(ball.B.x), py(ball.B.y)); ctx.stroke();
-    ctx.restore();
-  }
   const r = clamp(0.5 * s, 3.5, 10) * (1 + ball.h * 0.06);
+  const [X, Y] = sp(ball.x, ball.y);
   ctx.beginPath();
-  ctx.arc(px(ball.x) + ball.h * 0.6, py(ball.y) + ball.h * 0.9 + 1.5, r * 0.9, 0, Math.PI * 2);
+  ctx.arc(X + ball.h * 0.6, Y + ball.h * 0.9 + 1.5, r * 0.9, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(0,0,0,.35)';
   ctx.fill();
-  ctx.beginPath(); ctx.arc(px(ball.x), py(ball.y), r, 0, Math.PI * 2);
+  ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2);
   ctx.fillStyle = '#fff'; ctx.fill();
   ctx.lineWidth = 1.2; ctx.strokeStyle = '#111'; ctx.stroke();
 }
 
-function drawOffsides(T) {
-  for (const o of S.offsides) {
-    if (T < o.t || T > o.t + 3500) continue;
-    const top = o.y < PH / 2;
-    const X = px(o.x), Y = py(top ? -1.2 : PH + 1.2);
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X, Y - 16); ctx.stroke();
-    ctx.fillStyle = '#f5c542';
-    ctx.fillRect(X, Y - 16, 11, 8);
-    ctx.fillStyle = '#e5383b';
-    ctx.fillRect(X, Y - 16, 5.5, 4); ctx.fillRect(X + 5.5, Y - 12, 5.5, 4);
-  }
-}
-
-export function render({ T, ball, st, carrier, dt, snap }) {
+export function render({ T, ball, carrier, dt, snap }) {
   updateCamera(ball, dt, snap);
+  screen();
+  ctx.fillStyle = '#1b5c34';
+  ctx.fillRect(0, 0, view.W, view.H);
+  logical();
   drawPitch(T);
   drawOffsides(T);
-  drawPlayers(T, carrier, st, ball);
-  drawBall(ball, snap);
+  drawBallPaths(ball, snap);
+  screen();
+  drawPlayers(T, carrier, ball);
+  drawBall(ball);
 }
 
-// Small static pitch for the analysis panel.
+// Small static pitch for the analysis panel (always landscape).
 export function drawMiniPitch(c, draw) {
   const g = c.getContext('2d');
   const dpr = window.devicePixelRatio || 1;

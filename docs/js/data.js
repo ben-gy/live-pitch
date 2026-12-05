@@ -453,6 +453,41 @@ export function stateAt(T) {
   return { hs, as, period, clock, poss: pi >= 0 ? S.poss[pi].team : S.home.id, last, idx: i };
 }
 
+// The match clock to the second. ESPN gives seconds elapsed (capped at 45:00 and
+// 90:00 during added time), so between events the clock runs on the display
+// clock and added time is counted from when the half reached 45 or 90 minutes.
+const fmtClock = (secs) => `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(Math.floor(secs % 60)).padStart(2, '0')}`;
+export function matchClock(T) {
+  const i = lastAt(S.plays, T);
+  if (i < 0) return { main: '00:00', added: '', phase: 'Kick-off', stopped: true };
+  const p = S.plays[i];
+  if (p.ty === 'halftime') return { main: '45:00', added: '', phase: 'Half-time', stopped: true };
+  if (p.ty === 'end-regular-time' || p.ty === 'full-time' || p.ty === 'end-extra-time') return { main: '90:00', added: '', phase: 'Full time', stopped: true };
+  let k = i;
+  while (k >= 0 && S.plays[k].c == null) k--;
+  if (k < 0) return { main: '00:00', added: '', phase: '1st half', stopped: false };
+  const q = S.plays[k];
+  const period = q.p || 1;
+  const cap = period === 1 ? 2700 : period === 2 ? 5400 : period === 3 ? 6300 : 7200;
+  const phase = period === 1 ? '1st half' : period === 2 ? '2nd half' : 'Extra time';
+  let next = null;
+  for (let j = i + 1; j < S.plays.length && j < i + 40; j++) if (S.plays[j].c != null) { next = S.plays[j]; break; }
+  if (q.c < cap) {
+    let secs = q.c + (T - q.t) / 1000;
+    if (next && next.p === period) secs = Math.min(secs, Math.max(q.c, next.c));
+    if (secs < cap) return { main: fmtClock(secs), added: '', phase, stopped: false };
+  }
+  // Added time: find when this half's clock reached the cap.
+  let reach = null;
+  for (let j = k; j >= 0; j--) {
+    const r = S.plays[j];
+    if (r.p !== period) break;
+    if (r.c != null && r.c < cap) { reach = r.t + (cap - r.c) * 1000; break; }
+  }
+  const extra = Math.max(0, reach ? (T - reach) / 1000 : 0);
+  return { main: fmtClock(cap), added: `+${Math.floor(extra / 60)}:${String(Math.floor(extra % 60)).padStart(2, '0')}`, phase, stopped: false };
+}
+
 export function ballAt(T) {
   const kf = S.kf;
   if (!kf.length) return { x: PW / 2, y: PH / 2, h: 0 };

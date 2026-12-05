@@ -49,14 +49,18 @@ full at full time, and backfills missing finished games every hour.
 | Highlights: Full, Comprehensive, Extended, Key, Commentary only | Same five modes (keys 1–5) |
 | Match speed | 0.25× to 16× for replays and finished games |
 | Goal: crowd surge, flashing commentary, net moves, replay | Banner, score flash, net bulge, celebration, automatic replay, crowd roar |
+| Match clock | Minutes and seconds for each half, added time counted separately, and a Paused badge |
 | Instant replay, rewind | Replay button (R), −30s, timeline scrubbing |
+| Skip | Skip (K): ends a replay, skips a celebration or stoppage to the restart, skips half-time, or jumps to the next highlight; a Skip button also appears on the pitch |
+| Live | Latest (L) jumps to the newest action ESPN has sent and stays as close to it as the feed allows |
+| Alerts | Bell: goals, red cards and full time in this match (as notifications when the page is in the background) and goals in other live games |
 | Timeline you can click to jump to a highlight | Clickable goal, card and sub markers |
 | Commentary bar in team colours (plain option) | Same, with live play-by-play between official lines |
 | Match Momentum, xG, pass maps, heat maps, average positions, action zones | Momentum strip, Analysis tab (shots, passes by length, heat map, average positions, xG flow, action zones) |
 | Match stats, events tile, ratings, live scores, live table | Stats (with events list), Ratings, Teams, Scores (with live table) |
 | Half-time and full-time reports | Card with result, scorers, key stats, top-rated players, other scores |
 | VAR captions, sub board, offside flag, injuries | All shown from the feed |
-| Crowd and whistle sound | Synthesised crowd, roar, "ooh", whistles (S) |
+| Crowd and whistle sound | Synthesised crowd that lifts as play nears goal, goal roar and applause, "ooh" for near misses, applause for saves, whistles (S) |
 | Past-match no-spoiler results | Settings > Hide results |
 
 Tactics, shouts, team talks and the dugout's advice have no equivalent: you
@@ -74,3 +78,19 @@ doesn't run out of data or have to fast-forward.
 `site.api.espn.com` and `sports.core.api.espn.com` are ESPN's public but
 undocumented endpoints. This is a personal tool; anything published would need
 a licensed feed.
+
+## Design rules
+
+No emoji anywhere: icons are original SVGs in `docs/js/icons.js` (and canvas
+drawings for the pitch and graphs). No native dropdowns: `docs/js/select.js`
+is the custom, keyboard-accessible dropdown used everywhere.
+
+## Checking the engine
+
+`docs/dev/qa.js` replays a whole match through the engine without drawing and
+reports ball jumps, impossible ball and player speeds, and how far each named
+player is from the ball when their event happens. In the browser console:
+
+```
+const qa = await import('/dev/qa.js'); await qa.run('401879213')
+```

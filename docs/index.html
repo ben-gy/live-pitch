@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Live Pitch</title>
 <meta name="description" content="Watch any Premier League game of the season, live or finished, as a Football Manager style 2D match: every pass, touch and shot from the real event data.">
 <meta property="og:title" content="Live Pitch">
@@ -15,17 +15,21 @@
 <body>
 <div class="app" id="app">
   <header class="topbar">
-    <button class="iconbtn" id="btnFixtures" title="Fixtures (F)">☰ <span>Fixtures</span></button>
+    <button class="ib" id="btnFixtures" aria-label="Fixtures"><span data-icon="fixtures"></span><span class="lbl">Fixtures</span></button>
     <div class="scorebug" id="scorebug">
-      <span class="sb-team home"><span class="sb-kit" id="homeKit"></span><span id="homeName">Home</span></span>
-      <span class="sb-score" id="scoreNum">0 – 0</span>
-      <span class="sb-team away"><span id="awayName">Away</span><span class="sb-kit" id="awayKit"></span></span>
-      <span class="sb-clock" id="clock">–</span>
+      <span class="sb-team home"><i class="kit" id="homeKit"></i><b id="homeName">Home</b></span>
+      <span class="sb-score" id="scoreNum">0–0</span>
+      <span class="sb-team away"><b id="awayName">Away</b><i class="kit" id="awayKit"></i></span>
+      <span class="sb-clock" id="sbClock">
+        <span class="sb-time"><span id="clockMain">00:00</span><span class="sb-added" id="clockAdded"></span></span>
+        <span class="sb-phase" id="clockPhase">Kick-off</span>
+      </span>
     </div>
-    <div class="status" id="status"><span class="dot"></span>Loading…</div>
-    <div class="topright">
-      <button class="iconbtn" id="btnSound" title="Sound (S)">🔇</button>
-      <button class="iconbtn" id="btnSettings" title="Match view settings (O)">⚙ <span>Settings</span></button>
+    <div class="status" id="status"></div>
+    <div class="tb-right">
+      <button class="ib" id="btnAlerts" aria-label="Goal alerts" aria-pressed="false"><span data-icon="bell"></span></button>
+      <button class="ib" id="btnSound" aria-label="Sound" aria-pressed="false"><span data-icon="soundOff"></span></button>
+      <button class="ib" id="btnSettings" aria-label="Settings"><span data-icon="settings"></span><span class="lbl">Settings</span></button>
     </div>
   </header>
 
@@ -34,38 +38,31 @@
       <canvas id="pitch"></canvas>
       <div class="dimmer" id="dimmer"><div class="dim-text" id="dimText"></div></div>
       <div class="banner" id="banner"></div>
-      <div class="badge replay-badge" id="replayBadge">⟲ REPLAY</div>
+      <div class="badge replay-badge" id="replayBadge"></div>
       <div class="badge var-badge" id="varBadge"></div>
+      <div class="paused-badge" id="pausedBadge"><span data-icon="pause"></span>Paused</div>
       <div class="subboard" id="subBoard"></div>
       <div class="break" id="breakPanel"></div>
       <div class="playercard" id="playerCard"></div>
-      <div class="commbar" id="commBar"><span class="cb-min" id="cbMin"></span><span class="cb-text" id="cbText"></span></div>
+      <button class="skip-pill" id="skipPill" type="button"><span id="skipPillLabel">Skip</span><span data-icon="skip"></span></button>
+      <div class="commbar hide" id="commBar"><span class="cb-min" id="cbMin"></span><span class="cb-text" id="cbText"></span></div>
+      <div class="toasts" id="toasts" aria-live="polite"></div>
     </section>
 
     <aside class="side">
-      <nav class="tabs" id="tabs">
-        <button data-tab="stats">Stats</button>
-        <button data-tab="ratings">Ratings</button>
-        <button data-tab="lineups">Teams</button>
-        <button data-tab="analysis">Analysis</button>
-        <button data-tab="feed">Commentary</button>
-        <button data-tab="scores">Scores</button>
+      <nav class="tabs" id="tabs" role="tablist">
+        <button data-tab="stats" role="tab">Stats</button>
+        <button data-tab="ratings" role="tab">Ratings</button>
+        <button data-tab="lineups" role="tab">Teams</button>
+        <button data-tab="analysis" role="tab">Analysis</button>
+        <button data-tab="feed" role="tab">Commentary</button>
+        <button data-tab="scores" role="tab">Scores</button>
       </nav>
       <div class="panel" id="panel-stats"></div>
       <div class="panel" id="panel-ratings"></div>
       <div class="panel" id="panel-lineups"></div>
       <div class="panel" id="panel-analysis">
-        <div class="an-controls">
-          <select id="anKind">
-            <option value="shots">Shots</option>
-            <option value="passes">Passes</option>
-            <option value="heat">Heat map</option>
-            <option value="avg">Average positions</option>
-            <option value="xgflow">xG flow</option>
-            <option value="zones">Action zones</option>
-          </select>
-          <select id="anTeam"></select>
-        </div>
+        <div class="an-controls" id="anControls"></div>
         <canvas id="anCanvas"></canvas>
         <div class="an-legend" id="anLegend"></div>
       </div>
@@ -74,43 +71,42 @@
     </aside>
   </main>
 
-  <section class="momentum">
-    <canvas id="momentum"></canvas>
-  </section>
+  <section class="momentum"><canvas id="momentum"></canvas></section>
 
   <footer class="controls">
-    <button id="btnStart" title="Back to kick-off">⏮</button>
-    <button id="btnBack" title="Back 30 seconds (←)">−30s</button>
-    <button id="btnPlay" title="Pause / play (space)">⏸</button>
-    <button id="btnFwd" title="Forward 30 seconds (→)">+30s</button>
-    <button id="btnReplay" title="Instant replay of the last 12 seconds (R)">⟲ Replay</button>
-    <button id="btnNext" title="Skip to the next highlight (N)">⏭ Next highlight</button>
-    <button id="btnResult" title="Skip to the result (E)">Result</button>
-    <label class="speed" title="Match speed (replays and finished matches)">Speed
-      <input type="range" id="speed" min="0" max="6" step="1" value="2"><span id="speedVal">1×</span>
-    </label>
-    <label class="hl">Highlights
-      <select id="hlMode">
-        <option value="full">Full match</option>
-        <option value="comprehensive">Comprehensive</option>
-        <option value="extended">Extended</option>
-        <option value="key">Key</option>
-        <option value="commentary">Commentary only</option>
-      </select>
-    </label>
-    <div class="timeline">
-      <div class="markers" id="markers"></div>
-      <input type="range" id="scrub" min="0" max="1000" value="1000">
+    <div class="ctl-timeline">
+      <span class="tl-clock" id="tlClock">00:00</span>
+      <div class="timeline">
+        <div class="markers" id="markers"></div>
+        <input type="range" id="scrub" min="0" max="1000" value="1000" aria-label="Match timeline">
+      </div>
     </div>
-    <button id="btnLive" class="live" title="Follow the live match (L)">● Live</button>
+    <div class="ctl-buttons">
+      <div class="grp">
+        <button class="cb" id="btnStart" aria-label="Back to kick-off" title="Back to kick-off"><span data-icon="start"></span></button>
+        <button class="cb" id="btnBack" aria-label="Back 30 seconds" title="Back 30 seconds (Left arrow)"><span data-icon="back30"></span></button>
+        <button class="cb primary" id="btnPlay" aria-label="Pause" title="Pause or play (Space)"><span data-icon="pause"></span></button>
+        <button class="cb" id="btnFwd" aria-label="Forward 30 seconds" title="Forward 30 seconds (Right arrow)"><span data-icon="fwd30"></span></button>
+      </div>
+      <div class="grp">
+        <button class="cb wide" id="btnReplay" title="Replay the last action (R)"><span data-icon="replay"></span><span class="lbl">Replay</span></button>
+        <button class="cb wide" id="btnSkip" title="Skip to the next action (K)"><span data-icon="skip"></span><span class="lbl" id="skipLabel">Skip</span></button>
+      </div>
+      <div class="grp opts">
+        <div id="speedSel"></div>
+        <div id="hlSel"></div>
+      </div>
+      <button class="cb live" id="btnLive" title="Jump to the newest action in the live match (L)"><span data-icon="live"></span><span class="lbl">Latest</span></button>
+    </div>
   </footer>
 
-  <div class="drawer right" id="settingsDrawer">
-    <div class="drawer-head"><h2>Match view settings</h2><button class="iconbtn" data-close>✕</button></div>
+  <div class="scrim" id="scrim"></div>
+  <div class="drawer right" id="settingsDrawer" role="dialog" aria-label="Match view settings">
+    <div class="drawer-head"><h2>Match view settings</h2><button class="ib" data-close aria-label="Close"><span data-icon="close"></span></button></div>
     <div class="drawer-body" id="settingsBody"></div>
   </div>
-  <div class="drawer left" id="fixturesDrawer">
-    <div class="drawer-head"><h2>Premier League 2026–27</h2><button class="iconbtn" data-close>✕</button></div>
+  <div class="drawer left" id="fixturesDrawer" role="dialog" aria-label="Fixtures">
+    <div class="drawer-head"><h2>Premier League 2026–27</h2><button class="ib" data-close aria-label="Close"><span data-icon="close"></span></button></div>
     <div class="capture" id="captureInfo"></div>
     <div class="drawer-body" id="fixturesBody"></div>
   </div>

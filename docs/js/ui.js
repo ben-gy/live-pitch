@@ -2,57 +2,107 @@
 
 import { S, PW, PH, settings, setSetting, $, esc, lastAt, fmtLag, clamp } from './state.js';
 import {
-  statsAt, ratingsAt, ratingColour, playerStatsAt, minutesPlayed, activeIds, cardsAt, teamOf, teamToAbs, isGoal, SHOT, eventsAt,
+  statsAt, ratingsAt, ratingColour, playerStatsAt, minutesPlayed, activeIds, cardsAt, teamOf, teamToAbs, isGoal, SHOT, eventsAt, matchClock,
 } from './data.js';
 import { basePositions } from './engine.js';
 import { drawMiniPitch } from './render.js';
+import { icons, drawBallIcon } from './icons.js';
+import { createSelect } from './select.js';
 
 let playById = new Map();
+const setHTML = (el, html) => { if (el.__html !== html) { el.innerHTML = html; el.__html = html; } };
+
+// Fill every <span data-icon="name"> with its SVG.
+export function hydrateIcons(root = document) {
+  for (const el of root.querySelectorAll('[data-icon]')) {
+    const svg = icons[el.dataset.icon];
+    if (typeof svg === 'string' && el.__icon !== el.dataset.icon) { el.innerHTML = svg; el.__icon = el.dataset.icon; }
+  }
+}
+export function setIcon(el, name) { el.dataset.icon = name; hydrateIcons(el.parentElement || el); }
+
+// Analysis panel choices (custom dropdowns).
+let anKind = 'shots', anTeam = 'both', anTeamSel = null;
+export function initUI() {
+  hydrateIcons();
+  const kinds = [
+    { value: 'shots', label: 'Shots' }, { value: 'passes', label: 'Passes' }, { value: 'heat', label: 'Heat map' },
+    { value: 'avg', label: 'Average positions' }, { value: 'xgflow', label: 'xG flow' }, { value: 'zones', label: 'Action zones' },
+  ];
+  const k = createSelect({ options: kinds, value: anKind, onChange: (v) => { anKind = v; renderSide(S.T, true); } });
+  anTeamSel = createSelect({ options: [{ value: 'both', label: 'Both teams' }], value: 'both', onChange: (v) => { anTeam = v; renderSide(S.T, true); } });
+  $('anControls').append(k.root, anTeamSel.root);
+}
 
 export function onData() {
   playById = new Map(S.plays.map((p) => [p.id, p]));
   const h = S.home, a = S.away;
-  $('homeName').textContent = h.short || h.name;
-  $('awayName').textContent = a.short || a.name;
+  $('homeName').textContent = window.innerWidth < 520 ? h.abbr : h.short || h.name;
+  $('awayName').textContent = window.innerWidth < 520 ? a.abbr : a.short || a.name;
   $('homeKit').style.background = h.kitColor;
   $('awayKit').style.background = a.kitColor;
   document.title = `${h.abbr} ${a.abbr} · Live Pitch`;
-  const sel = $('anTeam');
-  const cur = sel.value;
-  sel.innerHTML = `<option value="both">Both teams</option><option value="${h.id}">${esc(h.short)}</option><option value="${a.id}">${esc(a.short)}</option><option value="player">Selected player</option>`;
-  sel.value = cur || 'both';
+  anTeamSel?.setOptions([
+    { value: 'both', label: 'Both teams' }, { value: h.id, label: h.short }, { value: a.id, label: a.short },
+    { value: 'player', label: 'Selected player', hint: 'Tap a player on the pitch' },
+  ], anTeam);
   buildMarkers();
   sideStamp = 0;
 }
 
-// ---------------------------------------------------------------- top bar
+// ---------------------------------------------------------------- top bar and clock
 let lastScore = '';
-export function renderTop(st, T) {
-  const score = `${st.hs} – ${st.as}`;
+export function renderTop(st, T, viewT) {
+  const score = `${st.hs}–${st.as}`;
   if (score !== lastScore) {
     if (lastScore) { $('scoreNum').classList.remove('flash'); void $('scoreNum').offsetWidth; $('scoreNum').classList.add('flash'); }
     $('scoreNum').textContent = score;
     lastScore = score;
   }
-  const periodLabel = st.clock === 'HT' || st.clock === 'FT' ? '' : st.period >= 2 ? ' 2H' : ' 1H';
-  $('clock').textContent = st.clock + periodLabel;
+  // The clock shows the moment on screen, to the second, so it's obvious when it's running.
+  const c = matchClock(viewT);
+  const main = $('clockMain'), added = $('clockAdded'), phase = $('clockPhase');
+  if (main.textContent !== c.main) main.textContent = c.main;
+  if (added.textContent !== c.added) added.textContent = c.added;
+  const ph = S.replay ? 'Replay' : !S.playing ? 'Paused' : c.phase;
+  if (phase.textContent !== ph) phase.textContent = ph;
+  $('sbClock').classList.toggle('stopped', c.stopped);
+  $('sbClock').classList.toggle('paused', !S.playing && !c.stopped);
+  $('pausedBadge').classList.toggle('show', !S.playing);
+  const tl = $('tlClock');
+  const tlText = c.main + (c.added ? ` ${c.added}` : '');
+  if (tl.textContent !== tlText) tl.textContent = tlText;
+
   const status = S.match?.status || {};
   const el = $('status');
   let html;
   if (S.error) html = `<span style="color:#ff8a8a">${esc(S.error)}</span>`;
-  else if (S.replay) html = `<span class="dot"></span>Replay`;
+  else if (S.replay) html = `<span class="dot"></span>${esc(S.replay.label || 'Replay')}`;
   else if (S.mode === 'live') {
     const ht = status.name === 'STATUS_HALFTIME';
-    html = `<span class="dot"></span>${ht ? 'Half-time' : 'Live'} · <b>${fmtLag(Date.now() - T)}</b> behind the real match`;
+    html = `<span class="dot"></span>${ht ? 'Half-time' : S.edge ? 'Live, newest action' : 'Live'} · <b>${fmtLag(Date.now() - T)}</b> behind the real match`;
   } else {
     const label = status.state === 'in' ? 'Watching back' : 'Match replay';
     const hl = { full: 'Full match', comprehensive: 'Comprehensive', extended: 'Extended highlights', key: 'Key highlights', commentary: 'Commentary only' }[settings.highlights];
     html = `<span class="dot"></span>${label} · ${hl} · ${settings.speed}×`;
   }
-  if (el.innerHTML !== html) el.innerHTML = html;
+  setHTML(el, html);
   el.classList.toggle('replay', S.mode !== 'live' || !!S.replay);
-  $('btnLive').classList.toggle('on', S.mode === 'live' && !S.replay);
-  $('btnLive').style.display = status.state === 'in' ? '' : 'none';
+  const live = status.state === 'in';
+  $('btnLive').style.display = live ? '' : 'none';
+  $('btnLive').classList.toggle('on', S.mode === 'live' && !S.replay && !!S.edge);
+}
+
+// ---------------------------------------------------------------- toasts (alerts)
+export function toast({ title, body = '', colour = '#5fd38d', icon = 'ball', onClick = null, ms = 7000 }) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.style.borderLeftColor = colour;
+  el.innerHTML = `${icons[icon] || ''}<div><b>${esc(title)}</b>${body ? `<small>${esc(body)}</small>` : ''}</div>`;
+  if (onClick) el.addEventListener('click', onClick);
+  $('toasts').prepend(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 350); }, ms);
+  while ($('toasts').children.length > 4) $('toasts').lastChild.remove();
 }
 
 // ---------------------------------------------------------------- commentary bar
@@ -141,8 +191,15 @@ export function showGoal(g) {
 export function hideGoal() { $('banner').classList.remove('show'); }
 
 export function setReplayBadge(text) {
-  $('replayBadge').textContent = text || '⟲ REPLAY';
+  if (text) $('replayBadge').innerHTML = `${icons.replay}${esc(text)}`;
   $('replayBadge').classList.toggle('show', !!text);
+}
+
+// The skip pill on the pitch: shown during replays and dead time.
+export function setSkipPill(label) {
+  const pill = $('skipPill');
+  pill.classList.toggle('show', !!label);
+  if (label && $('skipPillLabel').textContent !== label) $('skipPillLabel').textContent = label;
 }
 
 let subTimer = null;
@@ -151,7 +208,7 @@ export function showSub(s) {
   const team = teamOf(s.team);
   const b = $('subBoard');
   b.style.borderColor = team.kitColor;
-  b.innerHTML = `<span class="off"><span class="num">${esc(off?.jersey)}</span>▼ ${esc(off?.short)}</span><span class="on"><span class="num">${esc(on?.jersey)}</span>▲ ${esc(on?.short)}</span>`;
+  b.innerHTML = `<span class="off"><span class="num">${esc(off?.jersey)}</span>${icons.down}${esc(off?.short)}</span><span class="on"><span class="num">${esc(on?.jersey)}</span>${icons.up}${esc(on?.short)}</span>`;
   b.classList.add('show');
   clearTimeout(subTimer);
   subTimer = setTimeout(() => b.classList.remove('show'), 4500);
@@ -159,7 +216,7 @@ export function showSub(s) {
 
 let varTimer = null;
 export function showVar(v) {
-  $('varBadge').innerHTML = `<b>VAR</b>${esc(v.text.replace(/^VAR Decision:\s*/i, ''))}`;
+  $('varBadge').innerHTML = `${icons.var}<b>VAR</b> ${esc(v.text.replace(/^VAR Decision:\s*/i, ''))}`;
   $('varBadge').classList.add('show');
   clearTimeout(varTimer);
   varTimer = setTimeout(() => $('varBadge').classList.remove('show'), 7000);
@@ -206,7 +263,7 @@ export function showPlayerCard(id, T, x, y) {
   const team = teamOf(info.team);
   const c = cardsAt(id, T);
   card.innerHTML = `${r && mins >= 8 ? `<span class="rating" style="background:${ratingColour(r)}">${r.toFixed(1)}</span>` : ''}
-    <h4>${esc(info.jersey)} · ${esc(info.name)}${c.red ? ' 🟥' : c.yellow ? ' 🟨' : ''}</h4>
+    <h4>${esc(info.jersey)} · ${esc(info.name)}${c.red ? icons.card('#e5383b') : c.yellow ? icons.card('#f5c542') : ''}</h4>
     <div class="pos">${esc(info.posName || info.pos || '')} · ${esc(team.short)} · ${mins}'</div>
     <dl>
       <dt>Touches</dt><dd>${ps.touches}</dd><dt>Passes</dt><dd>${ps.passOk}/${ps.passes}</dd>
@@ -257,7 +314,7 @@ function renderStats(T) {
     ['Passes', h.passes, a.passes], ['Pass accuracy', pct(h.passOk, h.passes), pct(a.passOk, a.passes), '%'],
     ['Saves', h.saves, a.saves], ['Tackles', h.tackles, a.tackles],
   ];
-  const icon = { goal: '⚽', yellow: '<span class="card-i" style="background:#f5c542"></span>', red: '<span class="card-i" style="background:#e5383b"></span>', sub: '⇄', var: 'VAR' };
+  const icon = { goal: icons.ball, yellow: icons.card('#f5c542'), red: icons.card('#e5383b'), sub: icons.sub, var: icons.var };
   const events = eventsAt(T);
   const eventsHtml = events.length
     ? `<div class="evlist">${events.map((e) => `<div class="evrow ${e.team === S.away.id ? 'away' : ''}" ${e.team ? `style="--tc:${teamOf(e.team).kitColor}"` : ''}>
@@ -285,11 +342,11 @@ function playerRows(team, T, ratings) {
     const c = cardsAt(p.id, T);
     const subOn = S.subs.find((s) => s.on === p.id && s.t <= T);
     const subOff = S.subs.find((s) => s.off === p.id && s.t <= T);
-    const icons = '⚽'.repeat(goals) + (assists ? ` A${assists > 1 ? assists : ''}` : '') +
-      (c.yellow ? '<span class="card-i" style="background:#f5c542"></span>' : '') + (c.red ? '<span class="card-i" style="background:#e5383b"></span>' : '') +
-      (subOn ? ' <span style="color:#3ddc84">▲</span>' : '') + (subOff ? ' <span style="color:#ef5a5a">▼</span>' : '');
-    return `<div class="rt-row ${onPitch.has(p.id) ? '' : 'off'} ${S.selected === p.id ? 'sel' : ''}" data-player="${p.id}">
-      <span class="no">${esc(p.jersey)}</span><span>${esc(p.short)}</span><span class="icons">${icons}</span>
+    const marks = icons.ball.repeat(goals) + (assists ? `<span title="Assists">A${assists > 1 ? assists : ''}</span>` : '') +
+      (c.yellow ? icons.card('#f5c542') : '') + (c.red ? icons.card('#e5383b') : '') +
+      (subOn ? `<span class="on">${icons.up}</span>` : '') + (subOff ? `<span class="off">${icons.down}</span>` : '');
+    return `<div class="rt-row ${onPitch.has(p.id) ? '' : 'out'} ${S.selected === p.id ? 'sel' : ''}" data-player="${p.id}">
+      <span class="no">${esc(p.jersey)}</span><span>${esc(p.short)}</span><span class="icons">${marks}</span>
       <span class="rt" style="${r && mins >= 8 ? `background:${ratingColour(r)}` : 'color:var(--muted)'}">${r && mins >= 8 ? r.toFixed(1) : '–'}</span></div>`;
   }).join('');
 }
@@ -331,8 +388,8 @@ function renderLineups(T) {
 }
 
 function renderAnalysis(T) {
-  const kind = $('anKind').value;
-  const teamSel = $('anTeam').value;
+  const kind = anKind;
+  const teamSel = anTeam;
   const end = lastAt(S.plays, T);
   const plays = S.plays.slice(0, end + 1);
   const wantTeam = (tm) => teamSel === 'both' || teamSel === tm || teamSel === 'player';
@@ -503,7 +560,7 @@ function renderXgFlow(plays, T) {
     g.stroke();
   }
   g.font = '12px system-ui';
-  for (const [m, v] of goals) g.fillText('⚽', X(m), Y(v) - 7);
+  for (const [m, v] of goals) drawBallIcon(g, X(m), Y(v) - 8, 5);
   $('anLegend').textContent = `xG: ${S.home.short} ${tot[S.home.id].toFixed(2)}, ${S.away.short} ${tot[S.away.id].toFixed(2)}. Each step is a shot; the step's height is its chance of going in.`;
 }
 
@@ -563,7 +620,7 @@ export function renderMomentum(T) {
   for (const goal of S.goals) {
     if (goal.t > T) continue;
     const m = goal.play.c / 60;
-    g.fillText('⚽', X(m), goal.team === S.home.id ? 8 : H - 8);
+    drawBallIcon(g, X(m), goal.team === S.home.id ? 8 : H - 8, 5, '#fff');
   }
   g.fillStyle = '#ffe066';
   g.fillRect(X(nowMin), 2, 2, H - 4);
@@ -588,9 +645,9 @@ export function buildMarkers(T = Infinity) {
     if (left < 0 || left > 100) return '';
     const col = m.team ? teamOf(m.team).kitColor : '#888';
     const attrs = `style="left:${left}%;${m.kind === 'sub' ? `color:${col}` : ''}" title="${esc(m.label)}" data-t="${m.t - (m.kind === 'goal' ? 14000 : 6000)}"`;
-    if (m.kind === 'goal') return `<span class="mk" ${attrs}>⚽</span>`;
+    if (m.kind === 'goal') return `<span class="mk" ${attrs}>${icons.ball}</span>`;
     if (m.kind === 'yellow' || m.kind === 'red') return `<span class="mk card" ${attrs.replace('style="', `style="background:${m.kind === 'red' ? '#e5383b' : '#f5c542'};`)}></span>`;
-    if (m.kind === 'sub') return `<span class="mk sub" ${attrs}>⇄</span>`;
+    if (m.kind === 'sub') return `<span class="mk sub" ${attrs}>${icons.sub}</span>`;
     return `<span class="mk period" style="left:${left}%" title="${esc(m.label)}"></span>`;
   }).join('');
 }
@@ -605,7 +662,7 @@ function fixtureRow(f, cls) {
   const hidden = settings.hideScores && f.state === 'post';
   const score = f.state === 'pre' ? fmtTime(d) : hidden ? 'v' : `${f.home?.score ?? 0}–${f.away?.score ?? 0}`;
   const st = live ? f.detail || 'LIVE' : f.state === 'post' ? 'FT' : '';
-  const cap = f.captured === 'full' ? ' <span class="cap" title="In the saved archive">●</span>' : '';
+  const cap = f.captured === 'full' ? `<span class="cap" title="In the saved archive">${icons.dot}</span>` : '';
   return `<div class="${cls} ${f.id === S.event ? 'cur' : ''}" data-event="${f.id}">
     <span class="h">${esc(f.home?.short || '')}</span><span class="s">${esc(score)}</span><span>${esc(f.away?.short || '')}</span>
     <span class="st ${live ? 'live' : ''}">${esc(st)}${cap}</span></div>`;
@@ -622,7 +679,7 @@ export function renderFixtures(list) {
   $('fixturesBody').innerHTML = html;
   const done = list.filter((f) => f.state === 'post').length;
   const saved = list.filter((f) => f.captured === 'full').length;
-  $('captureInfo').innerHTML = `${list.length} fixtures · ${done} played · every played game can be replayed · <span class="cap">●</span> ${saved} in the saved archive`;
+  $('captureInfo').innerHTML = `${list.length} fixtures · ${done} played · every played game can be replayed · <span class="cap">${icons.dot}</span> ${saved} in the saved archive`;
 }
 
 export function scrollFixturesToToday() {
@@ -637,8 +694,8 @@ export function renderScores(list, table) {
   const scores = list?.length ? `<div class="sc-day">Today</div>` + list.map((f) => fixtureRow(f, 'sc-row')).join('') : '<div class="an-legend">No Premier League games today.</div>';
   const playing = new Set([S.home?.id, S.away?.id]);
   const tableHtml = table?.length ? `<div class="sc-day">Live table</div><table class="ltable"><thead><tr><th></th><th></th><th>P</th><th>GD</th><th>Pts</th></tr></thead><tbody>${
-    table.map((r) => `<tr class="${playing.has(r.id) ? 'cur' : ''}"><td>${r.pos}${r.move ? `<span class="mv ${r.move > 0 ? 'up' : 'down'}">${r.move > 0 ? '▲' : '▼'}</span>` : ''}</td><td>${esc(r.short)}${r.live ? ' <span class="lv">●</span>' : ''}</td><td>${r.p}</td><td>${r.gd > 0 ? '+' : ''}${r.gd}</td><td><b>${r.pts}</b></td></tr>`).join('')
-  }</tbody></table><div class="an-legend">Live games count as they stand. ▲▼ shows movement since the start of today's games.</div>` : '';
+    table.map((r) => `<tr class="${playing.has(r.id) ? 'cur' : ''}"><td>${r.pos}${r.move ? `<span class="${r.move > 0 ? 'up' : 'down'}">${r.move > 0 ? icons.up : icons.down}</span>` : ''}</td><td>${esc(r.short)}${r.live ? ` <span class="lv" title="Playing now">${icons.dot}</span>` : ''}</td><td>${r.p}</td><td>${r.gd > 0 ? '+' : ''}${r.gd}</td><td><b>${r.pts}</b></td></tr>`).join('')
+  }</tbody></table><div class="an-legend">Live games count as they stand. The arrows show movement since today's games started.</div>` : '';
   $('panel-scores').innerHTML = scores + tableHtml;
 }
 
@@ -678,25 +735,44 @@ const SETTINGS = [
     ['flashGoals', 'Flash commentary on goals', 'check'],
   ]],
   ['Sound', [
-    ['sound', 'Crowd and whistle', 'check'],
+    ['sound', 'Crowd and whistle', 'check', null, 'The crowd lifts as play nears goal and roars for goals'],
     ['volume', 'Volume', 'range', [0, 1, 0.05]],
   ]],
+  ['Alerts', [
+    ['alerts', 'Goal alerts', 'check', null, 'Goals, red cards and full time in this match, and goals in other live games'],
+  ]],
 ];
+
+const settingSelects = new Map();
+export const rangeFill = (el) => el.style.setProperty('--pct', `${((el.value - el.min) / (el.max - el.min)) * 100}%`);
 
 export function buildSettings() {
   $('settingsBody').innerHTML = SETTINGS.map(([group, items]) => `<div class="set-group"><h3>${group}</h3>${items.map(([key, label, kind, opts, hint]) => {
     const id = `set-${key}`;
     let control;
-    if (kind === 'check') control = `<input type="checkbox" id="${id}" ${settings[key] ? 'checked' : ''}>`;
-    else if (kind === 'select') control = `<select id="${id}">${opts.map(([v, l]) => `<option value="${v}" ${settings[key] === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    if (kind === 'check') control = `<input type="checkbox" class="tg" role="switch" id="${id}" ${settings[key] ? 'checked' : ''}>`;
+    else if (kind === 'select') control = `<div id="${id}"></div>`;
     else control = `<input type="range" id="${id}" min="${opts[0]}" max="${opts[1]}" step="${opts[2]}" value="${settings[key]}">`;
     return `<div class="set"><label for="${id}">${label}${hint ? `<small>${hint}</small>` : ''}</label>${control}</div>`;
   }).join('')}</div>`).join('') +
-    `<div class="set-group"><h3>Keyboard</h3><div class="an-legend">Space pause · ← → 30 seconds · R replay · N next highlight · E result · L live · F fixtures · O settings · S sound · C camera · 1–5 highlight modes (full, comprehensive, extended, key, commentary)</div></div>`;
+    `<div class="set-group"><h3>Keyboard</h3><div class="keys">
+      <kbd>Space</kbd> pause · <kbd>Left</kbd> <kbd>Right</kbd> 30 seconds · <kbd>R</kbd> replay · <kbd>K</kbd> skip ·
+      <kbd>N</kbd> next highlight · <kbd>E</kbd> result · <kbd>L</kbd> latest · <kbd>F</kbd> fixtures · <kbd>O</kbd> settings ·
+      <kbd>S</kbd> sound · <kbd>C</kbd> camera · <kbd>1</kbd>–<kbd>5</kbd> highlight modes</div></div>`;
   for (const [, items] of SETTINGS) {
-    for (const [key, , kind] of items) {
+    for (const [key, , kind, opts] of items) {
       const el = $(`set-${key}`);
-      el.addEventListener('input', () => setSetting(key, kind === 'check' ? el.checked : kind === 'range' ? Number(el.value) : el.value));
+      if (kind === 'select') {
+        const sel = createSelect({ options: opts.map(([value, label]) => ({ value, label })), value: settings[key], onChange: (v) => setSetting(key, v), align: 'right' });
+        el.replaceWith(sel.root);
+        settingSelects.set(key, sel);
+        continue;
+      }
+      if (kind === 'range') rangeFill(el);
+      el.addEventListener('input', () => {
+        if (kind === 'range') rangeFill(el);
+        setSetting(key, kind === 'check' ? el.checked : kind === 'range' ? Number(el.value) : el.value);
+      });
     }
   }
 }
@@ -704,12 +780,15 @@ export function buildSettings() {
 export function syncSettingsUI() {
   for (const [, items] of SETTINGS) {
     for (const [key, , kind] of items) {
+      if (kind === 'select') { const s = settingSelects.get(key); if (s && s.value !== settings[key]) s.value = settings[key]; continue; }
       const el = $(`set-${key}`);
       if (!el) continue;
       if (kind === 'check') el.checked = !!settings[key];
-      else el.value = settings[key];
+      else { el.value = settings[key]; rangeFill(el); }
     }
   }
-  $('hlMode').value = settings.highlights;
-  $('btnSound').textContent = settings.sound ? '🔊' : '🔇';
+  setIcon($('btnSound').querySelector('[data-icon]'), settings.sound ? 'soundOn' : 'soundOff');
+  $('btnSound').setAttribute('aria-pressed', String(!!settings.sound));
+  $('btnAlerts').setAttribute('aria-pressed', String(!!settings.alerts));
+  setIcon($('btnAlerts').querySelector('[data-icon]'), settings.alerts ? 'bellOn' : 'bell');
 }
