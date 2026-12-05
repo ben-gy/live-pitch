@@ -9,9 +9,12 @@ import * as audio from './audio.js';
 import * as ui from './ui.js';
 import * as source from './source.js';
 import * as fixtures from './fixtures.js';
+import * as highlights from './highlights.js';
+import { buildMyHighlights } from './data.js';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16];
-const HL_MODES = new Set(['comprehensive', 'extended', 'key']);
+const HL_MODES = new Set(['custom', 'comprehensive', 'extended', 'key']);
+const HL_LABEL = { full: 'Full match', custom: 'My highlights', comprehensive: 'Comprehensive', extended: 'Extended highlights', key: 'Key highlights', commentary: 'Commentary only' };
 const qs = new URLSearchParams(location.search);
 S.event = qs.get('event');
 
@@ -47,6 +50,7 @@ async function loadRecord() {
       S.sig = sig;
       processRecord(rec);
       ui.onData();
+      highlights.renderHighlights();
       alertsForThisMatch();
     } else {
       S.match = rec.match;
@@ -81,6 +85,7 @@ async function pickDefaultEvent() {
 function seek(T, mode = 'replay') {
   S.T = clamp(T, S.firstT, S.latestT);
   S.mode = mode;
+  reelEnded = false;
   if (mode !== 'live') S.edge = false;
   S.snap = true;
   S.replay = null;
@@ -125,6 +130,49 @@ function skipToLatest() {
   S.snap = true;
   ui.resetFeed();
   ui.renderSide(S.T, true);
+}
+
+// ---------------------------------------------------------------- my highlights
+function openDrawerById(id) { $(id).classList.add('open'); $('scrim').classList.add('show'); }
+function closeAllDrawers() { for (const d of document.querySelectorAll('.drawer')) d.classList.remove('open'); $('scrim').classList.remove('show'); }
+function openMyHighlights() { highlights.renderHighlights(); openDrawerById('hlDrawer'); }
+
+// Plays the "My highlights" reel from its first moment.
+function playMyHighlights() {
+  buildMyHighlights();
+  const w = S.windows.custom || [];
+  if (!w.length) {
+    ui.toast({ title: 'No highlights yet', body: `Nothing you chose (${highlights.summary()}) has happened in this match.`, icon: 'reel' });
+    return openMyHighlights();
+  }
+  if (settings.highlights !== 'custom') setSetting('highlights', 'custom');
+  closeAllDrawers();
+  seek(w[0].from, 'replay');
+  setPlaying(true);
+  ui.toast({ title: 'My highlights', body: `${S.myMoments.length} moments · ${highlights.summary()}`, icon: 'reel', ms: 3500 });
+}
+
+// Plays from one chosen moment, then carries on through the rest of the reel.
+function jumpToMoment(m) {
+  if (!m) return;
+  if (settings.highlights !== 'custom') setSetting('highlights', 'custom');
+  closeAllDrawers();
+  seek(m.t - settings.hlBefore * 1000, 'replay');
+  setPlaying(true);
+}
+
+let reelEnded = false;
+function endOfHighlights() {
+  setPlaying(false);
+  if (reelEnded) return;
+  reelEnded = true;
+  ui.toast({
+    title: 'End of highlights',
+    body: 'Tap to watch the full match instead.',
+    icon: 'reel',
+    ms: 8000,
+    onClick: () => { setSetting('highlights', 'full'); seek(S.firstT); setPlaying(true); },
+  });
 }
 
 let replayWallStart = 0;
@@ -308,10 +356,11 @@ function frame(now) {
     rate = S.mode === 'live' ? liveRate() : settings.speed;
     S.T = Math.min(S.T + dt * 1000 * rate, S.latestT);
     if (S.mode !== 'live' && HL_MODES.has(settings.highlights)) {
-      const w = S.windows[settings.highlights];
+      const w = S.windows[settings.highlights] || [];
       if (!w.some((x) => S.T >= x.from && S.T <= x.to)) {
         const next = w.find((x) => x.from > S.T);
         if (next) S.T = next.from;
+        else if (w.length && S.T > w[w.length - 1].to) endOfHighlights();
       }
     }
     // Jump over long dead spells such as half-time when watching back.
@@ -400,20 +449,32 @@ function wireControls() {
     onChange: (v) => { setSetting('speed', v); if (S.mode === 'live') { S.mode = 'replay'; S.edge = false; } },
   });
   $('speedSel').replaceWith(speed.root);
+  const hlOptions = () => [
+    { value: 'full', label: 'Full match', short: 'Full' },
+    { value: 'custom', label: 'My highlights', short: 'Mine', hint: highlights.summary() },
+    { value: 'comprehensive', label: 'Comprehensive', short: 'Comp.', hint: 'Every attack into the box' },
+    { value: 'extended', label: 'Extended', short: 'Extended', hint: 'Chances, set pieces, cards, subs' },
+    { value: 'key', label: 'Key', short: 'Key', hint: 'Goals and big chances' },
+    { value: 'commentary', label: 'Commentary only', short: 'Text' },
+    { value: '__edit', label: 'Choose my highlights', hint: 'Pick what counts' },
+  ];
   const hl = createSelect({
     label: 'Highlights', compact: true,
-    options: [
-      { value: 'full', label: 'Full match', short: 'Full' },
-      { value: 'comprehensive', label: 'Comprehensive', short: 'Comp.', hint: 'Every attack into the box' },
-      { value: 'extended', label: 'Extended', short: 'Extended', hint: 'Chances, set pieces, cards, subs' },
-      { value: 'key', label: 'Key', short: 'Key', hint: 'Goals and big chances' },
-      { value: 'commentary', label: 'Commentary only', short: 'Text' },
-    ],
+    options: hlOptions(),
     value: settings.highlights,
-    onChange: (v) => setSetting('highlights', v),
+    onChange: (v) => {
+      if (v === '__edit') { hl.value = settings.highlights; return openMyHighlights(); }
+      setSetting('highlights', v);
+      if (v === 'custom' && S.mode !== 'live') playMyHighlights();
+    },
   });
   $('hlSel').replaceWith(hl.root);
-  onSettings((key) => { if (key === 'highlights' && hl.value !== settings.highlights) hl.value = settings.highlights; if (key === 'speed' && speed.value !== settings.speed) speed.value = settings.speed; });
+  onSettings((key) => {
+    if (key === 'highlights' && hl.value !== settings.highlights) hl.value = settings.highlights;
+    if (key === 'speed' && speed.value !== settings.speed) speed.value = settings.speed;
+    if (key === 'myHighlights') hl.setOptions(hlOptions(), settings.highlights);
+  });
+  $('btnMyHl').onclick = openMyHighlights;
 
   $('scrub').oninput = (e) => {
     const v = Number(e.target.value);
@@ -423,8 +484,9 @@ function wireControls() {
   };
   $('btnSound').onclick = () => setSetting('sound', !settings.sound);
   $('btnAlerts').onclick = toggleAlerts;
-  const openDrawer = (id) => { $(id).classList.add('open'); $('scrim').classList.add('show'); };
-  const closeDrawers = () => { for (const d of document.querySelectorAll('.drawer')) d.classList.remove('open'); $('scrim').classList.remove('show'); };
+  const openDrawer = openDrawerById;
+  const closeDrawers = closeAllDrawers;
+  document.addEventListener('click', (e) => { if (e.target.closest('[data-open="hlDrawer"]')) { closeAllDrawers(); openMyHighlights(); } });
   $('btnSettings').onclick = () => openDrawer('settingsDrawer');
   $('btnFixtures').onclick = () => { openDrawer('fixturesDrawer'); openFixtures(); };
   $('scrim').onclick = closeDrawers;
@@ -473,13 +535,19 @@ function wireControls() {
     else if (k === 'o') $('btnSettings').click();
     else if (k === 's') setSetting('sound', !settings.sound);
     else if (k === 'c') setSetting('camera', settings.camera === 'follow' ? 'full' : 'follow');
-    else if (['1', '2', '3', '4', '5'].includes(k)) setSetting('highlights', ['full', 'comprehensive', 'extended', 'key', 'commentary'][Number(k) - 1]);
+    else if (['1', '2', '3', '4', '5', '6'].includes(k)) setSetting('highlights', ['full', 'custom', 'comprehensive', 'extended', 'key', 'commentary'][Number(k) - 1]);
+    else if (k === 'h') (settings.highlights === 'custom' ? setSetting('highlights', 'full') : playMyHighlights());
     else if (k === 'escape') { ui.hidePlayerCard(); S.selected = null; closeDrawers(); }
   });
   // Browsers only allow sound after a tap or key press, so a saved "on" starts at the first one.
   window.addEventListener('pointerdown', () => { if (settings.sound) audio.setSound(true, settings.volume); }, { once: true });
 
   onSettings((key) => {
+    if (key === 'myHighlights' || key === 'hlBefore' || key === 'hlAfter') {
+      highlights.renderHighlights();
+      ui.buildMarkers(S.T, true);
+    }
+    if (key === 'highlights') ui.buildMarkers(S.T, true);
     if (key === 'sound' || key === 'volume') {
       audio.setSound(settings.sound, settings.volume);
       if (key === 'sound' && settings.sound) audio.hello();
@@ -523,6 +591,8 @@ async function init() {
   ui.syncSettingsUI();
   wireControls();
   ui.setTab(settings.sidebarTab || 'stats');
+  highlights.initHighlights({ play: playMyHighlights, jump: jumpToMoment });
+  highlights.renderHighlights();
   if (!S.event) S.event = await pickDefaultEvent();
   if (!S.event) { $('status').textContent = 'No Premier League match found.'; return; }
   const rec = await loadRecord();

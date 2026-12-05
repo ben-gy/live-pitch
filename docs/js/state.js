@@ -58,7 +58,10 @@ export const DEFAULTS = {
   trail: true,
   passLines: true,
   stripes: true,
-  highlights: 'full',    // full | comprehensive | extended | key | commentary
+  highlights: 'full',    // full | custom | comprehensive | extended | key | commentary
+  myHighlights: ['goals', 'onTarget', 'reds'], // what "My highlights" plays
+  hlBefore: 12,          // seconds of build-up before each moment
+  hlAfter: 4,            // seconds after it
   goalReplays: true,
   replaySpeed: 0.6,
   celebrations: true,

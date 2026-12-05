@@ -365,3 +365,23 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; bord
 .fx-save-form input { flex: 1; min-width: 0; height: 36px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); padding: 0 10px; }
 .fx-save-form input:focus { outline: none; border-color: var(--accent); }
 .cb.small { height: 36px; padding: 0 12px; }
+
+/* ---------------------------------------------------------- my highlights */
+.bands { position: absolute; left: 9px; right: 9px; top: 16px; height: 4px; pointer-events: none; }
+.band { position: absolute; top: 0; height: 100%; background: rgba(255, 224, 102, .55); border-radius: 2px; }
+.hl-intro { color: var(--muted); font-size: 13px; margin: 12px 0 14px; line-height: 1.5; }
+.hl-intro b { color: var(--text); }
+.hl-count { min-width: 26px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); background: var(--raise); border-radius: 10px; padding: 1px 7px; }
+.hl-play { width: 100%; height: 46px; margin: 4px 0 18px; font-weight: 700; font-size: 15px; }
+.hl-play .ic { width: 18px; height: 18px; }
+.hl-row { display: grid; grid-template-columns: 52px 20px 1fr 18px; gap: 8px; align-items: center; width: 100%; text-align: left; background: rgba(255,255,255,.03);
+  border: 0; border-left: 3px solid var(--tc, #666); border-radius: 5px; padding: 9px 8px; margin-bottom: 3px; font-size: 13px; }
+.hl-row:hover { background: var(--panel2); }
+.hl-row .m { color: var(--muted); font-variant-numeric: tabular-nums; }
+.hl-row .ic { width: 16px; height: 16px; }
+.hl-row .ic:last-child { color: var(--muted); width: 14px; height: 14px; }
+#btnMyHl .ic { color: var(--gold); }
+@media (max-width: 900px) {
+  /* Pop-ups sit over the top bar on phones, so they never cover play. */
+  .toasts { position: fixed; top: calc(6px + env(safe-area-inset-top, 0px)); left: 8px; right: 8px; z-index: 40; }
+}

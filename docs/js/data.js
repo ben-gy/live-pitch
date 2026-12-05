@@ -5,7 +5,7 @@
 // to its left). We convert to an absolute frame in metres (105 x 68) where the home
 // side attacks left-to-right in the first half.
 
-import { S, PW, PH, clamp, lerp, lerpP, dist, ease, lastAt } from './state.js';
+import { S, PW, PH, settings, clamp, lerp, lerpP, dist, ease, lastAt } from './state.js';
 
 export const PASSLIKE = new Set(['pass', 'cross', 'free-kick', 'throw-in', 'goal-kick', 'corner-kick', 'kickoff']);
 export const SHOT = /^(shot|goal(?!-kick)|penalty|own-goal)/;
@@ -231,6 +231,7 @@ export function processRecord(rec) {
   buildSetPieces(plays);
   buildIncidents(plays);
   buildWindows(plays);
+  buildMyHighlights();
   buildCumulative(plays);
   buildMomentum(plays);
 }
@@ -367,6 +368,80 @@ function buildWindows(plays) {
   }
   for (const sp of S.setPieces) if (sp.kind === 'corner' || sp.kind === 'freekick' || sp.kind === 'penalty') ext.push([sp.kick - 7000, sp.end + 3000]);
   S.windows = { key: mergeWindows(key), extended: mergeWindows(ext), comprehensive: mergeWindows([...ext, ...comp]) };
+}
+
+// ---------------------------------------------------------------- my highlights
+// The kinds of moment a viewer can choose to see in "My highlights".
+export const HIGHLIGHT_TYPES = [
+  { key: 'goals', label: 'Goals' },
+  { key: 'onTarget', label: 'Shots on target', hint: 'Saved or scored' },
+  { key: 'shots', label: 'All shots', hint: 'Including blocked and off target' },
+  { key: 'bigChances', label: 'Big chances', hint: 'Shots with an xG of 0.2 or more' },
+  { key: 'penalties', label: 'Penalties' },
+  { key: 'reds', label: 'Red cards' },
+  { key: 'yellows', label: 'Yellow cards' },
+  { key: 'corners', label: 'Corners' },
+  { key: 'freeKicks', label: 'Free kicks near goal' },
+  { key: 'var', label: 'VAR checks' },
+  { key: 'offsides', label: 'Offsides' },
+  { key: 'subs', label: 'Substitutions' },
+];
+
+// Every moment in the match that could be a highlight, with its kinds.
+function collectMoments() {
+  const out = [];
+  const name = (id) => S.info.get(id)?.short || '';
+  const minute = (t) => S.plays[lastAt(S.plays, t)]?.ct || '';
+  for (const p of S.plays) {
+    if (!SHOT.test(p.ty)) continue;
+    const goal = isGoal(p);
+    const t = p._t || p.t;
+    const end = goal ? (S.goals.find((g) => g.play === p)?.t || t) : (S.kf.find((f) => f.play === p && f.kind !== 'touch')?.t || t);
+    const who = name(p.pl[0]?.id);
+    const types = ['shots'];
+    if (goal) types.push('goals');
+    if (p.ty === 'shot-on-target' || (goal && !p.og)) types.push('onTarget');
+    if ((p.xg ?? 0) >= 0.2) types.push('bigChances');
+    if (p.pen) types.push('penalties');
+    const what = goal ? `Goal${p.og ? ' (own goal)' : ''}` : p.ty === 'shot-on-target' ? 'Shot saved' : p.ty === 'shot-blocked' ? 'Shot blocked' : 'Shot wide';
+    out.push({ t, end, types, team: p.tm, ct: p.ct, kind: goal ? 'goal' : 'shot', text: `${what}: ${who}`, xg: p.xg });
+  }
+  for (const c of S.cards) {
+    // Start from the foul that earned the card, when there is one shortly before.
+    let foul = null;
+    for (let k = lastAt(S.plays, c.t); k >= 0 && c.t - S.plays[k].t < 120000; k--) {
+      const q = S.plays[k];
+      if (q.ty === 'foul' && q.pl.some((x) => x.id === c.id)) { foul = q; break; }
+    }
+    const t = foul ? (foul._t || foul.t) : c.t;
+    out.push({ t, end: c.t, types: [c.kind === 'red' ? 'reds' : 'yellows'], team: c.team, ct: minute(c.t), kind: c.kind, text: `${c.kind === 'red' ? 'Red' : 'Yellow'} card: ${name(c.id)}` });
+  }
+  for (const sp of S.setPieces) {
+    if (sp.kind !== 'corner' && sp.kind !== 'freekick') continue;
+    out.push({ t: sp.kick, end: sp.end, types: [sp.kind === 'corner' ? 'corners' : 'freeKicks'], team: sp.team, ct: minute(sp.kick), kind: sp.kind, text: `${sp.kind === 'corner' ? 'Corner' : 'Free kick'}: ${teamOf(sp.team).short}` });
+  }
+  for (const v of S.var) out.push({ t: v.t, end: v.t + 4000, types: ['var'], team: null, ct: minute(v.t), kind: 'var', text: v.text.replace(/^VAR Decision:\s*/i, 'VAR: ') });
+  for (const o of S.offsides) out.push({ t: o.t, end: o.t, types: ['offsides'], team: o.team, ct: minute(o.t), kind: 'offside', text: `Offside: ${teamOf(o.team).short}` });
+  for (const s of S.subs) out.push({ t: s.t, end: s.t + 2000, types: ['subs'], team: s.team, ct: minute(s.t), kind: 'sub', text: `${name(s.on)} on for ${name(s.off)}` });
+  return out.sort((a, b) => a.t - b.t);
+}
+
+// Rebuilds the "My highlights" reel from the viewer's chosen kinds of moment.
+export function buildMyHighlights() {
+  if (!S.home) return [];
+  const want = new Set(settings.myHighlights || []);
+  const before = (settings.hlBefore ?? 12) * 1000;
+  const after = (settings.hlAfter ?? 4) * 1000;
+  S.moments = collectMoments();
+  S.myMoments = S.moments.filter((m) => m.types.some((k) => want.has(k)));
+  S.windows.custom = mergeWindows(S.myMoments.map((m) => [m.t - before, m.end + after + (m.kind === 'goal' ? 6000 : 0)]));
+  return S.myMoments;
+}
+
+export function momentCounts() {
+  const counts = Object.fromEntries(HIGHLIGHT_TYPES.map((h) => [h.key, 0]));
+  for (const m of S.moments || []) for (const k of m.types) counts[k] = (counts[k] || 0) + 1;
+  return counts;
 }
 
 // Running team stats after each play, so stats can be shown as of any moment.

@@ -8,6 +8,7 @@ import { basePositions } from './engine.js';
 import { drawMiniPitch } from './render.js';
 import { icons, drawBallIcon } from './icons.js';
 import { createSelect } from './select.js';
+import { summary as hlSummary } from './highlights.js';
 
 let playById = new Map();
 const setHTML = (el, html) => { if (el.__html !== html) { el.innerHTML = html; el.__html = html; } };
@@ -83,8 +84,12 @@ export function renderTop(st, T, viewT) {
     html = `<span class="dot"></span>${ht ? 'Half-time' : S.edge ? 'Live, newest action' : 'Live'} · <b>${fmtLag(Date.now() - T)}</b> behind the real match`;
   } else {
     const label = status.state === 'in' ? 'Watching back' : 'Match replay';
-    const hl = { full: 'Full match', comprehensive: 'Comprehensive', extended: 'Extended highlights', key: 'Key highlights', commentary: 'Commentary only' }[settings.highlights];
-    html = `<span class="dot"></span>${label} · ${hl} · ${settings.speed}×`;
+    const hl = { full: 'Full match', custom: 'My highlights', comprehensive: 'Comprehensive', extended: 'Extended highlights', key: 'Key highlights', commentary: 'Commentary only' }[settings.highlights];
+    // In a highlights mode, say which one of how many is playing.
+    const w = settings.highlights !== 'full' && settings.highlights !== 'commentary' ? S.windows[settings.highlights] || [] : null;
+    const at = w ? w.findIndex((x) => T >= x.from && T <= x.to) : -1;
+    const count = w ? ` · ${at >= 0 ? `${at + 1} of ${w.length}` : `${w.length} in all`}` : '';
+    html = `<span class="dot"></span>${label} · ${hl}${count} · ${settings.speed}×`;
   }
   setHTML(el, html);
   el.classList.toggle('replay', S.mode !== 'live' || !!S.replay);
@@ -653,13 +658,22 @@ export function renderMomentum(T) {
 // Timeline icons above the scrubber. Clicking one jumps to just before it.
 // With spoilers hidden, only incidents already reached are shown.
 let markerKey = '';
-export function buildMarkers(T = Infinity) {
+export function buildMarkers(T = Infinity, force = false) {
   const el = $('markers');
   const span = S.latestT - S.firstT || 1;
   const list = S.markers.filter((m) => !settings.hideScores || m.t <= T || m.kind === 'period');
-  const key = `${S.sig}:${list.length}:${Math.round(span / 60000)}`;
-  if (key === markerKey) return;
+  const mode = settings.highlights;
+  const windows = mode !== 'full' && mode !== 'commentary' ? S.windows[mode] || [] : [];
+  const key = `${S.sig}:${list.length}:${Math.round(span / 60000)}:${mode}:${windows.length}:${windows[0]?.from}`;
+  if (key === markerKey && !force) return;
   markerKey = key;
+  // Shade the stretches the current highlights mode will play.
+  const bands = windows.map((w) => {
+    const left = ((w.from - S.firstT) / span) * 100;
+    const width = Math.max(0.4, ((w.to - w.from) / span) * 100);
+    return `<span class="band" style="left:${left}%;width:${width}%"></span>`;
+  }).join('');
+  $('timelineBands').innerHTML = bands;
   el.innerHTML = list.map((m) => {
     const left = ((m.t - S.firstT) / span) * 100;
     if (left < 0 || left > 100) return '';
@@ -749,7 +763,8 @@ const SETTINGS = [
     ['stripes', 'Pitch stripes', 'check'],
   ]],
   ['Match', [
-    ['highlights', 'Highlights', 'select', [['full', 'Full match'], ['comprehensive', 'Comprehensive'], ['extended', 'Extended'], ['key', 'Key'], ['commentary', 'Commentary only']]],
+    ['highlights', 'Highlights', 'select', [['full', 'Full match'], ['custom', 'My highlights'], ['comprehensive', 'Comprehensive'], ['extended', 'Extended'], ['key', 'Key'], ['commentary', 'Commentary only']]],
+    ['myHighlightsLink', 'My highlights', 'link', 'hlDrawer'],
     ['goalReplays', 'Replay goals', 'check'],
     ['replaySpeed', 'Replay speed', 'range', [0.25, 1, 0.05]],
     ['celebrations', 'Goal celebrations', 'check'],
@@ -775,6 +790,9 @@ export function buildSettings() {
   $('settingsBody').innerHTML = SETTINGS.map(([group, items]) => `<div class="set-group"><h3>${group}</h3>${items.map(([key, label, kind, opts, hint]) => {
     const id = `set-${key}`;
     let control;
+    if (kind === 'link') {
+      return `<div class="set"><label>${label}<small id="${id}-summary"></small></label><button type="button" class="cb small" data-open="${opts}">Change</button></div>`;
+    }
     if (kind === 'check') control = `<input type="checkbox" class="tg" role="switch" id="${id}" ${settings[key] ? 'checked' : ''}>`;
     else if (kind === 'select') control = `<div id="${id}"></div>`;
     else control = `<input type="range" id="${id}" min="${opts[0]}" max="${opts[1]}" step="${opts[2]}" value="${settings[key]}">`;
@@ -783,9 +801,10 @@ export function buildSettings() {
     `<div class="set-group"><h3>Keyboard</h3><div class="keys">
       <kbd>Space</kbd> pause · <kbd>Left</kbd> <kbd>Right</kbd> 30 seconds · <kbd>R</kbd> replay · <kbd>K</kbd> skip ·
       <kbd>N</kbd> next highlight · <kbd>E</kbd> result · <kbd>L</kbd> latest · <kbd>F</kbd> fixtures · <kbd>O</kbd> settings ·
-      <kbd>S</kbd> sound · <kbd>C</kbd> camera · <kbd>1</kbd>–<kbd>5</kbd> highlight modes</div></div>`;
+      <kbd>S</kbd> sound · <kbd>C</kbd> camera · <kbd>H</kbd> my highlights · <kbd>1</kbd>–<kbd>6</kbd> highlight modes</div></div>`;
   for (const [, items] of SETTINGS) {
     for (const [key, , kind, opts] of items) {
+      if (kind === 'link') continue;
       const el = $(`set-${key}`);
       if (kind === 'select') {
         const sel = createSelect({ options: opts.map(([value, label]) => ({ value, label })), value: settings[key], onChange: (v) => setSetting(key, v), align: 'right' });
@@ -805,6 +824,7 @@ export function buildSettings() {
 export function syncSettingsUI() {
   for (const [, items] of SETTINGS) {
     for (const [key, , kind] of items) {
+      if (kind === 'link') { const s = $(`set-${key}-summary`); if (s) s.textContent = hlSummary(); continue; }
       if (kind === 'select') { const s = settingSelects.get(key); if (s && s.value !== settings[key]) s.value = settings[key]; continue; }
       const el = $(`set-${key}`);
       if (!el) continue;

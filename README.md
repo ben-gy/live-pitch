@@ -46,7 +46,7 @@ full at full time, and backfills missing finished games every hour.
 | 2D match view, discs with numbers, names, facing arrows | Same, plus ratings, condition, card and injury icons on the discs |
 | Show all names / Ctrl-Alt-click names | Settings > Player names, Ctrl or Alt-click a disc |
 | Camera zoom | Full pitch or follow the ball, with zoom level |
-| Highlights: Full, Comprehensive, Extended, Key, Commentary only | Same five modes (keys 1–5) |
+| Highlights: Full, Comprehensive, Extended, Key, Commentary only | Same modes, plus **My highlights** (keys 1–6, H): choose what counts (goals, shots on target, red cards by default; also all shots, big chances, penalties, yellows, corners, free kicks, VAR, offsides, subs) and how much build-up to show, play just those, or jump to any one from the list |
 | Match speed | 0.25× to 16× for replays and finished games |
 | Goal: crowd surge, flashing commentary, net moves, replay | Banner, score flash, net bulge, celebration, automatic replay, crowd roar |
 | Match clock | Minutes and seconds for each half, added time counted separately, and a Paused badge |

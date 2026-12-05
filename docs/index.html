@@ -77,6 +77,7 @@
     <div class="ctl-timeline">
       <span class="tl-clock" id="tlClock">00:00</span>
       <div class="timeline">
+        <div class="bands" id="timelineBands"></div>
         <div class="markers" id="markers"></div>
         <input type="range" id="scrub" min="0" max="1000" value="1000" aria-label="Match timeline">
       </div>
@@ -95,6 +96,7 @@
       <div class="grp opts">
         <div id="speedSel"></div>
         <div id="hlSel"></div>
+        <button class="cb" id="btnMyHl" title="Choose and play my highlights (H)"><span data-icon="reel"></span><span class="lbl">My highlights</span></button>
       </div>
       <button class="cb live" id="btnLive" title="Jump to the newest action in the live match (L)"><span data-icon="live"></span><span class="lbl">Latest</span></button>
     </div>
@@ -104,6 +106,10 @@
   <div class="drawer right" id="settingsDrawer" role="dialog" aria-label="Match view settings">
     <div class="drawer-head"><h2>Match view settings</h2><button class="ib" data-close aria-label="Close"><span data-icon="close"></span></button></div>
     <div class="drawer-body" id="settingsBody"></div>
+  </div>
+  <div class="drawer right" id="hlDrawer" role="dialog" aria-label="My highlights">
+    <div class="drawer-head"><h2>My highlights</h2><button class="ib" data-close aria-label="Close"><span data-icon="close"></span></button></div>
+    <div class="drawer-body" id="hlBody"></div>
   </div>
   <div class="drawer left" id="fixturesDrawer" role="dialog" aria-label="Fixtures">
     <div class="drawer-head"><h2>Premier League 2026–27</h2><button class="ib" data-close aria-label="Close"><span data-icon="close"></span></button></div>
