@@ -50,7 +50,7 @@ full at full time, and backfills missing finished games every hour.
 | Match speed | 0.25× to 16× for replays and finished games |
 | Goal: crowd surge, flashing commentary, net moves, replay | Banner, score flash, net bulge, celebration, automatic replay, crowd roar |
 | Match clock | Minutes and seconds for each half, added time counted separately, and a Paused badge |
-| Instant replay, rewind | Replay button (R), −30s, timeline scrubbing |
+| Instant replay, rewind | Replay (R), and scrubbing: the timeline lays both halves end to end (no half-time gap), tap to jump (goals and cards are magnetic), drag and move away from the bar for half, quarter or fine speed, with a bubble showing the clock, score and nearest moment. The jog wheel steps a second at a time when turned slowly and covers minutes when spun, and a flick keeps spinning. Mouse wheel and trackpad jog too; Left/Right 5 s, Shift 30 s, comma/full stop 1 s |
 | Skip | Skip (K): ends a replay, skips a celebration or stoppage to the restart, skips half-time, or jumps to the next highlight; a Skip button also appears on the pitch |
 | Live | Latest (L) jumps to the newest action ESPN has sent and stays as close to it as the feed allows |
 | Alerts | Bell: goals, red cards and full time in this match (as notifications when the page is in the background) and goals in other live games |

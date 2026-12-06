@@ -11,6 +11,8 @@ import * as source from './source.js';
 import * as fixtures from './fixtures.js';
 import * as highlights from './highlights.js';
 import { buildMyHighlights } from './data.js';
+import * as scrubber from './scrubber.js';
+import { mountJog, attachWheel } from './jog.js';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16];
 const HL_MODES = new Set(['custom', 'comprehensive', 'extended', 'key']);
@@ -86,6 +88,7 @@ function seek(T, mode = 'replay') {
   S.T = clamp(T, S.firstT, S.latestT);
   S.mode = mode;
   reelEnded = false;
+  S.hlHoldUntil = 0;
   if (mode !== 'live') S.edge = false;
   S.snap = true;
   S.replay = null;
@@ -355,7 +358,10 @@ function frame(now) {
   } else if (S.playing) {
     rate = S.mode === 'live' ? liveRate() : settings.speed;
     S.T = Math.min(S.T + dt * 1000 * rate, S.latestT);
-    if (S.mode !== 'live' && HL_MODES.has(settings.highlights)) {
+    // After a manual scrub into a gap between highlights, play on from there
+    // until the next highlight starts, then the reel resumes skipping.
+    if (S.hlHoldUntil && S.T >= S.hlHoldUntil) S.hlHoldUntil = 0;
+    if (S.mode !== 'live' && HL_MODES.has(settings.highlights) && !S.hlHoldUntil) {
       const w = S.windows[settings.highlights] || [];
       if (!w.some((x) => S.T >= x.from && S.T <= x.to)) {
         const next = w.find((x) => x.from > S.T);
@@ -415,11 +421,50 @@ function frame(now) {
   const bt = absToTeam(st.poss, st.period, ball.x, ball.y);
   audio.crowd(ball.dead ? 0 : clamp((bt.x - 55) / 35, 0, 1), S.playing && !ball.dead);
 
-  const scrub = $('scrub');
-  if (document.activeElement !== scrub && S.latestT > S.firstT) {
-    scrub.value = Math.round(((S.T - S.firstT) / (S.latestT - S.firstT)) * 1000);
-    ui.rangeFill(scrub);
+  scrubber.render(S.T);
+}
+
+// ---------------------------------------------------------------- scrubbing
+// While scrubbing, play pauses and only the pitch, clock and timeline update;
+// the side panels, commentary feed and highlight logic catch up on release.
+let scrubState = null;
+let keyScrubIdle = null;
+function scrubBegin() {
+  if (scrubState) return;
+  scrubState = { wasPlaying: S.playing, wasLive: S.mode === 'live' };
+  S.scrubbing = true;
+  S.playing = false;
+  ui.hideGoal();
+  ui.hidePlayerCard();
+}
+function scrubTo(T) {
+  if (!scrubState) scrubBegin();
+  S.T = clamp(T, S.firstT, S.latestT);
+  if (S.mode === 'live') { S.mode = 'replay'; S.edge = false; }
+  S.snap = true;
+  if (S.replay) { S.replay = null; ui.setReplayBadge(null); }
+  S.pendingReplay = null;
+}
+function scrubEnd() {
+  if (!scrubState) return;
+  const st = scrubState;
+  scrubState = null;
+  S.scrubbing = false;
+  // Let go at (or past) the live edge and you're back watching live.
+  if (isLiveMatch() && S.T >= liveTarget() - 1500) { goLive(); return; }
+  seek(S.T, 'replay');
+  setPlaying(st.wasPlaying);
+  if (HL_MODES.has(settings.highlights)) {
+    const w = S.windows[settings.highlights] || [];
+    const inside = w.some((x) => S.T >= x.from && S.T <= x.to);
+    S.hlHoldUntil = inside ? 0 : (w.find((x) => x.from > S.T)?.from ?? Infinity);
   }
+}
+// Keyboard steps: nudge now, settle once the keys stop.
+function keyScrub(ms) {
+  scrubTo(S.T + ms);
+  clearTimeout(keyScrubIdle);
+  keyScrubIdle = setTimeout(scrubEnd, 350);
 }
 
 // ---------------------------------------------------------------- input
@@ -437,10 +482,6 @@ function wireControls() {
   $('btnSkip').onclick = doSkip;
   $('skipPill').onclick = doSkip;
   $('btnLive').onclick = skipToLatest;
-  $('markers').addEventListener('click', (e) => {
-    const mk = e.target.closest('[data-t]');
-    if (mk) seek(Number(mk.dataset.t));
-  });
 
   const speed = createSelect({
     label: 'Speed', compact: true,
@@ -476,12 +517,10 @@ function wireControls() {
   });
   $('btnMyHl').onclick = openMyHighlights;
 
-  $('scrub').oninput = (e) => {
-    const v = Number(e.target.value);
-    ui.rangeFill(e.target);
-    if (v >= 995 && isLiveMatch()) return skipToLatest();
-    seek(S.firstT + (v / 1000) * (S.latestT - S.firstT));
-  };
+  scrubber.mount($('timeline'), { begin: scrubBegin, scrub: scrubTo, end: scrubEnd });
+  mountJog($('jog'), { begin: scrubBegin, nudge: (ms) => scrubTo(S.T + ms), end: scrubEnd });
+  attachWheel($('jog'));
+  attachWheel($('timeline'));
   $('btnSound').onclick = () => setSetting('sound', !settings.sound);
   $('btnAlerts').onclick = toggleAlerts;
   const openDrawer = openDrawerById;
@@ -524,8 +563,10 @@ function wireControls() {
     if (e.target.closest('input, textarea, .dd')) return;
     const k = e.key.toLowerCase();
     if (k === ' ') { e.preventDefault(); togglePlay(); }
-    else if (e.key === 'ArrowLeft') seek(S.T - 30000);
-    else if (e.key === 'ArrowRight') $('btnFwd').click();
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); keyScrub(e.shiftKey ? -30000 : -5000); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); keyScrub(e.shiftKey ? 30000 : 5000); }
+    else if (k === ',') keyScrub(-1000);
+    else if (k === '.') keyScrub(1000);
     else if (k === 'r') $('btnReplay').click();
     else if (k === 'k') doSkip();
     else if (k === 'n') nextHighlight();

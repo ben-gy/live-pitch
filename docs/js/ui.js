@@ -9,6 +9,7 @@ import { drawMiniPitch } from './render.js';
 import { icons, drawBallIcon } from './icons.js';
 import { createSelect } from './select.js';
 import { summary as hlSummary } from './highlights.js';
+import * as scrubber from './scrubber.js';
 
 let playById = new Map();
 const setHTML = (el, html) => { if (el.__html !== html) { el.innerHTML = html; el.__html = html; } };
@@ -65,11 +66,11 @@ export function renderTop(st, T, viewT) {
   const main = $('clockMain'), added = $('clockAdded'), phase = $('clockPhase');
   if (main.textContent !== c.main) main.textContent = c.main;
   if (added.textContent !== c.added) added.textContent = c.added;
-  const ph = S.replay ? 'Replay' : !S.playing ? 'Paused' : c.phase;
+  const ph = S.scrubbing ? 'Scrubbing' : S.replay ? 'Replay' : !S.playing ? 'Paused' : c.phase;
   if (phase.textContent !== ph) phase.textContent = ph;
   $('sbClock').classList.toggle('stopped', c.stopped);
-  $('sbClock').classList.toggle('paused', !S.playing && !c.stopped);
-  $('pausedBadge').classList.toggle('show', !S.playing);
+  $('sbClock').classList.toggle('paused', !S.playing && !c.stopped && !S.scrubbing);
+  $('pausedBadge').classList.toggle('show', !S.playing && !S.scrubbing);
   const tl = $('tlClock');
   const tlText = c.main + (c.added ? ` ${c.added}` : '');
   if (tl.textContent !== tlText) tl.textContent = tlText;
@@ -655,35 +656,10 @@ export function renderMomentum(T) {
 }
 
 // ---------------------------------------------------------------- timeline markers
-// Timeline icons above the scrubber. Clicking one jumps to just before it.
+// Markers, highlight bands and halves live in the scrubber (docs/js/scrubber.js).
 // With spoilers hidden, only incidents already reached are shown.
-let markerKey = '';
 export function buildMarkers(T = Infinity, force = false) {
-  const el = $('markers');
-  const span = S.latestT - S.firstT || 1;
-  const list = S.markers.filter((m) => !settings.hideScores || m.t <= T || m.kind === 'period');
-  const mode = settings.highlights;
-  const windows = mode !== 'full' && mode !== 'commentary' ? S.windows[mode] || [] : [];
-  const key = `${S.sig}:${list.length}:${Math.round(span / 60000)}:${mode}:${windows.length}:${windows[0]?.from}`;
-  if (key === markerKey && !force) return;
-  markerKey = key;
-  // Shade the stretches the current highlights mode will play.
-  const bands = windows.map((w) => {
-    const left = ((w.from - S.firstT) / span) * 100;
-    const width = Math.max(0.4, ((w.to - w.from) / span) * 100);
-    return `<span class="band" style="left:${left}%;width:${width}%"></span>`;
-  }).join('');
-  $('timelineBands').innerHTML = bands;
-  el.innerHTML = list.map((m) => {
-    const left = ((m.t - S.firstT) / span) * 100;
-    if (left < 0 || left > 100) return '';
-    const col = m.team ? teamOf(m.team).kitColor : '#888';
-    const attrs = `style="left:${left}%;${m.kind === 'sub' ? `color:${col}` : ''}" title="${esc(m.label)}" data-t="${m.t - (m.kind === 'goal' ? 14000 : 6000)}"`;
-    if (m.kind === 'goal') return `<span class="mk" ${attrs}>${icons.ball}</span>`;
-    if (m.kind === 'yellow' || m.kind === 'red') return `<span class="mk card" ${attrs.replace('style="', `style="background:${m.kind === 'red' ? '#e5383b' : '#f5c542'};`)}></span>`;
-    if (m.kind === 'sub') return `<span class="mk sub" ${attrs}>${icons.sub}</span>`;
-    return `<span class="mk period" style="left:${left}%" title="${esc(m.label)}"></span>`;
-  }).join('');
+  scrubber.rebuild(T, force);
 }
 
 // ---------------------------------------------------------------- fixtures + scores

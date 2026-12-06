@@ -563,6 +563,59 @@ export function matchClock(T) {
   return { main: fmtClock(cap), added: `+${Math.floor(extra / 60)}:${String(Math.floor(extra % 60)).padStart(2, '0')}`, phase, stopped: false };
 }
 
+// ---------------------------------------------------------------- timeline
+// The match laid out for the scrubber: each half end to end with a small gap for
+// the break, so half-time takes no room. A half in progress (or still to come in a
+// live game) is drawn at full length so the bar doesn't rescale as play goes on.
+let tlCache = { key: '', model: null };
+export function timeline() {
+  const live = S.match?.status?.state === 'in';
+  const key = `${S.sig}:${live}`;
+  if (tlCache.key === key) return tlCache.model;
+  const segs = [];
+  for (const p of S.plays) {
+    if (!p.p) continue;
+    let s = segs.find((x) => x.p === p.p);
+    if (!s) segs.push((s = { p: p.p, from: p.t, to: p.t }));
+    if (p.t < s.from) s.from = p.t;
+    if (p.t > s.to) s.to = p.t;
+  }
+  segs.sort((a, b) => a.p - b.p);
+  const full = (p) => (p <= 2 ? 48 : 16) * 60000;
+  if (live && segs.length === 1) segs.push({ p: 2, from: null, to: null });
+  for (const s of segs) {
+    const last = s === segs[segs.length - 1] || s.from === null;
+    s.len = s.from === null ? full(s.p) : live && last ? Math.max(s.to - s.from, full(s.p)) : s.to - s.from;
+    s.len = Math.max(s.len, 60000);
+  }
+  const played = segs.reduce((a, s) => a + s.len, 0);
+  const gap = played * 0.018;
+  let off = 0;
+  for (const s of segs) { s.off = off; off += s.len + gap; }
+  const total = off - gap;
+  const model = {
+    segs, total, gap,
+    // Display time -> fraction along the bar.
+    toPos(T) {
+      for (let i = segs.length - 1; i >= 0; i--) {
+        const s = segs[i];
+        if (s.from !== null && T >= s.from) return Math.min(s.off + Math.min(T - s.from, s.len), total) / total;
+      }
+      return 0;
+    },
+    // Fraction along the bar -> display time (only times that have happened).
+    fromPos(f) {
+      const x = clamp(f, 0, 1) * total;
+      let best = segs[0];
+      for (const s of segs) if (x >= s.off - gap / 2) best = s;
+      if (best.from === null) return S.latestT;
+      return clamp(best.from + clamp(x - best.off, 0, best.len), S.firstT, S.latestT);
+    },
+  };
+  tlCache = { key, model };
+  return model;
+}
+
 export function ballAt(T) {
   const kf = S.kf;
   if (!kf.length) return { x: PW / 2, y: PH / 2, h: 0 };

@@ -76,11 +76,7 @@
   <footer class="controls">
     <div class="ctl-timeline">
       <span class="tl-clock" id="tlClock">00:00</span>
-      <div class="timeline">
-        <div class="bands" id="timelineBands"></div>
-        <div class="markers" id="markers"></div>
-        <input type="range" id="scrub" min="0" max="1000" value="1000" aria-label="Match timeline">
-      </div>
+      <div class="timeline" id="timeline"></div>
     </div>
     <div class="ctl-buttons">
       <div class="grp">
@@ -88,6 +84,7 @@
         <button class="cb" id="btnBack" aria-label="Back 30 seconds" title="Back 30 seconds (Left arrow)"><span data-icon="back30"></span></button>
         <button class="cb primary" id="btnPlay" aria-label="Pause" title="Pause or play (Space)"><span data-icon="pause"></span></button>
         <button class="cb" id="btnFwd" aria-label="Forward 30 seconds" title="Forward 30 seconds (Right arrow)"><span data-icon="fwd30"></span></button>
+        <div id="jog" title="Jog wheel: drag slowly for small steps, fast for big ones"></div>
       </div>
       <div class="grp">
         <button class="cb wide" id="btnReplay" title="Replay the last action (R)"><span data-icon="replay"></span><span class="lbl">Replay</span></button>
